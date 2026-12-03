@@ -59,7 +59,8 @@ python scripts/word_insert.py 方案.docx --placeholder "{{FIG:demo-1}}" --image
 | `legend()` | `f.legend(x, y, [(label, dashed, color), ...])` |
 | `check()` | `f.check()` (text overflow) + `f.glue_report()`; build scripts run `check()` for you |
 | `export_all("out/Fig N1")` | `build_vsdx.py figspecs.py out/`, then `visio_finish.py out/` for EMF |
-| `oval()`, `reroute()`, `merge_texts()` | No equivalent yet; ellipses, diamonds and cylinders are planned XML-backend shapes |
+| `oval()` | `f.ellipse(id, x, y, w, h, text, style)`; also `f.diamond(...)` for decisions and `f.cylinder(...)` for databases / storage |
+| `reroute()`, `merge_texts()` | No equivalent: `Fig` writes connector geometry and text in place, so neither step is needed |
 
 
 ## Themes
@@ -80,7 +81,7 @@ VISIO_THEME=mono python scripts/xml_backend/build_vsdx.py assets/example_xml_flo
 Use only one theme per document (see `visio-style-rules.md` §6). ok/warn are semantic colors, identical across themes except mono; every theme's text/fill contrast is ≥ 4.5:1 (see the contrast tests in `tests/test_xml_backend.py`).
 
 ## Files
-- `vlib.py`: drawing DSL (box / text / container / line / conn / legend), outputs Visio page XML and PNG previews; units mm, origin at top-left, Y downward.
+- `vlib.py`: drawing DSL (box / ellipse / diamond / cylinder / text / container / line / conn / legend), outputs Visio page XML and PNG previews; units mm, origin at top-left, Y downward.
 - `vsdxpkg.py`: template directory + new page1.xml → vsdx, resizing the page to the figure dimensions.
 - `extract_vsdx.py`: extracts all embedded vsdx files from a docx, preserving each figure's original stylesheets and window parts.
 - `build_docx.py`: replaces embedded vsdx files and previews figure by figure, sets object sizes, and locks the aspect ratio.
@@ -94,6 +95,7 @@ Use only one theme per document (see `visio-style-rules.md` §6). ok/warn are se
 The default font is chosen by operating system (`scripts/font_support.py`, shared by the COM and XML routes): Windows = Arial + Microsoft YaHei; macOS = Helvetica Neue + PingFang SC; Linux = system fonts detected via fontconfig (e.g. Noto Sans CJK). PNG previews use the same font; in Visio XML, `Font`/`AsianFont` carry the Latin/CJK font families respectively. Override with environment variables: `VISIO_FONT_LATIN` / `VISIO_FONT_CJK` (font families) and `VISIO_FONT_{LATIN,CJK}{,_BOLD}_FILE` (preview metric font files); the old variables `VISIO_KIT_FONT_R/B` (.ttc index `VISIO_KIT_FONT_INDEX`) remain compatible. If no font is found, it errors out rather than silently substituting an unrelated font.
 
 ## Known Limitations
+- Ellipse and diamond have connection points only at the four side midpoints (`f=0.5`); a cylinder also accepts any `f` on its left / right side between the caps. Other values raise instead of gluing off the outline. Text space is the inscribed area (ellipse ≈ 71 %, diamond 50 %, cylinder below the cap), and `check()` measures against it.
 - Whole-page redraws only; no local edits to an existing diagram, and no handling of master shapes, theme inheritance, or stencils.
 - Connectors are 1-D shapes with explicit geometry rows, every geometry point written as a formula: when dragged, endpoints and the line body follow together, and middle bend points scale proportionally but do not re-route automatically (same as the COM backend's connect()).
 - Cached values for complex formulas are computed by the script; when possible, verify them with `visio_finish.py --verify-only`.
