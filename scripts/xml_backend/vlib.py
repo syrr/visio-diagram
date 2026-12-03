@@ -101,7 +101,14 @@ class Fig:
         self.boxes = {}
 
     # ---- primitives
-    def box(self, id, x, y, w, h, text='', style='node', align='c', r=0, size=None, bold=None, valign='m'):
+    def box(self, id, x, y, w, h, text='', style='node', align='c', r=0, size=None, bold=None, valign='m',
+            shape='rect'):
+        # shape：'rect'（默认）/ 'ellipse' / 'diamond'（判定）/ 'cylinder'（数据库、存储）。
+        # 非矩形只在四边中点设连接点（圆柱左右边可取任意 f），见 anchor()。
+        if shape not in SHAPES:
+            raise ValueError(f"shape 只能是 {' / '.join(SHAPES)}，收到 {shape!r}")
+        if shape != 'rect' and r:
+            raise ValueError(f'圆角 r 只对矩形有效，{shape} 不支持')
         if align not in ('l', 'c', 'r'):
             raise ValueError(f"align 只能是 'l' / 'c' / 'r'，收到 {align!r}")
         if valign not in ('t', 'm'):
@@ -111,11 +118,20 @@ class Fig:
         if id and id in self.boxes:
             raise ValueError(f'形状 id {id!r} 重复')
         b = dict(kind='box', id=id, x=x, y=y, w=w, h=h, text=text, style=style, align=align, r=r,
-                 size=size, bold=bold, valign=valign)
+                 size=size, bold=bold, valign=valign, shape=shape)
         self.items.append(b)
         if id:
             self.boxes[id] = b
         return b
+
+    def ellipse(self, id, x, y, w, h, text='', style='node', **kw):
+        return self.box(id, x, y, w, h, text, style, shape='ellipse', **kw)
+
+    def diamond(self, id, x, y, w, h, text='', style='node', **kw):
+        return self.box(id, x, y, w, h, text, style, shape='diamond', **kw)
+
+    def cylinder(self, id, x, y, w, h, text='', style='node', **kw):
+        return self.box(id, x, y, w, h, text, style, shape='cylinder', **kw)
 
     def text(self, x, y, w, h, text, style='text', align='c', size=None, bold=None, valign='m'):
         return self.box(None, x, y, w, h, text, style, align, 0, size, bold, valign)
@@ -141,6 +157,14 @@ class Fig:
             raise ValueError(f"side 只能是 't' / 'b' / 'l' / 'r'，收到 {side!r}")
         b = self.boxes[id]
         x, y, w, h = b['x'], b['y'], b['w'], b['h']
+        shp = b.get('shape', 'rect')
+        if shp != 'rect' and abs(f - 0.5) > 1e-9:
+            if shp == 'cylinder' and side in 'lr':
+                k = cyl_cap(w, h) / h
+                if not (k <= f <= 1 - k):
+                    raise ValueError(f'圆柱 {id!r} 左右边的 f 须在 {k:.2f}~{1 - k:.2f} 之间（避开顶/底椭圆），收到 {f}')
+            else:
+                raise ValueError(f'{shp} {id!r} 的 {side} 边只有中点连接点（f=0.5），收到 f={f}')
         return {'t': (x + w * f, y), 'b': (x + w * f, y + h), 'l': (x, y + h * f), 'r': (x + w, y + h * f)}[side]
 
     def line(self, pts, dashed=False, arrow='end', color=None, label=None, lpos=None, lw=1.0, src=None, dst=None):
@@ -205,13 +229,25 @@ class Fig:
                 x0, y0, x1, y1 = it['x'] * S, it['y'] * S, (it['x'] + it['w']) * S, (it['y'] + it['h']) * S
                 rr = it['r'] * S
                 wpx = max(1, round(lw * 0.3528 * S))
-                if fill:
-                    d.rounded_rectangle([x0, y0, x1, y1], radius=rr, fill=fill)
-                if line:
-                    if dash:
-                        dashed_poly(d, [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)], line, wpx, S)
-                    else:
-                        d.rounded_rectangle([x0, y0, x1, y1], radius=rr, outline=line, width=wpx)
+                shp = it.get('shape', 'rect')
+                if shp == 'rect':
+                    if fill:
+                        d.rounded_rectangle([x0, y0, x1, y1], radius=rr, fill=fill)
+                    if line:
+                        if dash:
+                            dashed_poly(d, [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)], line, wpx, S)
+                        else:
+                            d.rounded_rectangle([x0, y0, x1, y1], radius=rr, outline=line, width=wpx)
+                else:
+                    outline, extra = shape_outline(shp, x0, y0, x1 - x0, y1 - y0, cyl_cap(it['w'], it['h']) * S)
+                    if fill:
+                        d.polygon(outline, fill=fill)
+                    if line:
+                        for pl in [outline + [outline[0]]] + extra:
+                            if dash:
+                                dashed_poly(d, pl, line, wpx, S)
+                            else:
+                                d.line(pl, fill=line, width=wpx, joint='curve')
                 if it['text']:
                     sz = it['size'] or size
                     bd = it['bold'] if it['bold'] is not None else bold
@@ -221,6 +257,8 @@ class Fig:
                     tot = lh * len(lines)
                     if it['valign'] == 't':
                         ty = y0 + 1.2 * S
+                    elif it.get('shape') == 'cylinder':      # 文字放在顶盖以下的柱身
+                        ty = (y0 + 2 * cyl_cap(it['w'], it['h']) * S + y1) / 2 - tot / 2
                     else:
                         ty = (y0 + y1) / 2 - tot / 2
                     for i, ln in enumerate(lines):
@@ -280,14 +318,15 @@ class Fig:
                 rest = ''.join(ch for ch in ln if ord(ch) <= 0x2E80)
                 w_rest = fnt.getlength(rest) / S if (fnt and rest) else textwidth(rest, sz)
                 return cjk * sz * 0.3528 + w_rest
-            inner_w = it['w'] - 3.0
+            tw_, th_ = text_area(it.get('shape', 'rect'), it['w'], it['h'])
+            inner_w = tw_ - 3.0
             need_w = max(width(ln) for ln in lines)
             need_h = sz * 0.3528 * 1.25 * len(lines) + (1.2 if it['valign'] == 't' else 0.0)
             name = it['id'] or it['text'].split('\n')[0][:12]
             if need_w > inner_w + 0.05:
                 issues.append(f'[文字溢出] {name!r} {sz}pt 最宽行需 {need_w:.1f} mm，框内宽 {inner_w:.1f} mm')
-            if need_h > it['h'] + 0.05:
-                issues.append(f'[文字溢出] {name!r} {sz}pt {len(lines)} 行需高 {need_h:.1f} mm，框高 {it["h"]:.1f} mm')
+            if need_h > th_ + 0.05:
+                issues.append(f'[文字溢出] {name!r} {sz}pt {len(lines)} 行需高 {need_h:.1f} mm，框可用高 {th_:.1f} mm')
         if verbose:
             print('  [文字溢出] ' + ('无' if not issues else f'{len(issues)} 处'))
             for x in issues:
@@ -305,6 +344,15 @@ class Fig:
 
     def _on_border(self, it, p, TOL=0.3):
         x, y, w, h = it['x'], it['y'], it['w'], it['h']
+        shp = it.get('shape', 'rect')
+        if shp != 'rect':
+            mids = [(x + w / 2, y), (x + w / 2, y + h), (x, y + h / 2), (x + w, y + h / 2)]
+            if any(math.dist(p, m) < TOL for m in mids):
+                return True
+            if shp == 'cylinder':
+                ry = cyl_cap(w, h)
+                return (abs(p[0] - x) < TOL or abs(p[0] - x - w) < TOL) and y + ry - TOL <= p[1] <= y + h - ry + TOL
+            return False
         on_v = (abs(p[0] - x) < TOL or abs(p[0] - x - w) < TOL) and y - TOL <= p[1] <= y + h + TOL
         on_h = (abs(p[1] - y) < TOL or abs(p[1] - y - h) < TOL) and x - TOL <= p[0] <= x + w + TOL
         return on_v or on_h
@@ -392,7 +440,8 @@ class Fig:
                 for j, (fx, fy) in enumerate(lst))
             return f'<Section N="Connection">{rows}</Section>'
 
-        def rect_shape(k, x, y, w, h, fill, line, dash, lw, text='', tc=TXT, size=9, bold=0, align='c', r=0, valign='m'):
+        def rect_shape(k, x, y, w, h, fill, line, dash, lw, text='', tc=TXT, size=9, bold=0, align='c', r=0, valign='m',
+                       shape='rect'):
             i = nid()
             shape_of[k] = i
             wi, hi = I(w), I(h)
@@ -408,13 +457,24 @@ class Fig:
                      '<Cell N="LeftMargin" V="0.0394" U="MM"/>', '<Cell N="RightMargin" V="0.0394" U="MM"/>',
                      '<Cell N="TopMargin" V="0.0394" U="MM"/>', '<Cell N="BottomMargin" V="0.0394" U="MM"/>',
                      f'<Cell N="VerticalAlign" V="{0 if valign=="t" else 1}"/>']
+            if shape == 'cylinder':            # 文字块放在顶盖以下的柱身
+                kk = cyl_cap(w, h) / h
+                cells += [f'<Cell N="TxtWidth" V="{wi:.6f}" F="Width*1"/>',
+                          f'<Cell N="TxtHeight" V="{hi*(1-2*kk):.6f}" F="Height*{1-2*kk:g}"/>',
+                          f'<Cell N="TxtPinX" V="{wi/2:.6f}" F="Width*0.5"/>',
+                          f'<Cell N="TxtPinY" V="{hi*(0.5-kk):.6f}" F="Height*{0.5-kk:g}"/>',
+                          '<Cell N="TxtLocPinX" V="0" F="TxtWidth*0.5"/>',
+                          '<Cell N="TxtLocPinY" V="0" F="TxtHeight*0.5"/>', '<Cell N="TxtAngle" V="0"/>']
             body = ''.join(cells)
             body += char(tc, size, bold)
             ha = {'l': 0, 'c': 1, 'r': 2}[align]   # 先求值：单引号 f-string 内嵌单引号需 3.12+（PEP 701）
             body += f'<Section N="Paragraph"><Row IX="0"><Cell N="HorzAlign" V="{ha}"/><Cell N="SpLine" V="-1.15" U="PER"/></Row></Section>'
             if k in cpts:
                 body += conn_section(wi, hi, cpts[k])
-            body += rect_geom(wi, hi, 0 if fill else 1, 0 if line else 1)
+            if shape == 'rect':
+                body += rect_geom(wi, hi, 0 if fill else 1, 0 if line else 1)
+            else:
+                body += shape_geom(shape, wi, hi, cyl_cap(w, h) / h, 0 if fill else 1, 0 if line else 1)
             if text:
                 body += '<Text><cp IX="0"/><pp IX="0"/>' + escape(text) + '</Text>'
             out.append(f'<Shape ID="{i}" Type="Shape" LineStyle="0" FillStyle="0" TextStyle="0">{body}</Shape>')
@@ -429,7 +489,7 @@ class Fig:
                 fill, line, dash, tc, bold, size, lw = self.styles[it['style']]
                 bd = it['bold'] if it['bold'] is not None else bold
                 rect_shape(k, it['x'], it['y'], it['w'], it['h'], fill, line, dash, lw, it['text'], tc,
-                           it['size'] or size, bd, it['align'], it['r'], it['valign'])
+                           it['size'] or size, bd, it['align'], it['r'], it['valign'], it.get('shape', 'rect'))
 
         for k, it in enumerate(self.items):
             if it['kind'] != 'line':
@@ -517,6 +577,75 @@ def _span_formula(dim, off, span, j=None, n=None):
         return f'{dim}*{k:g}'
     sign = '-' if off < 0 else '+'
     return f'{dim}*{k:g}{sign}{abs(off) * 25.4:.4f} mm'
+
+
+SHAPES = ('rect', 'ellipse', 'diamond', 'cylinder')
+
+
+def cyl_cap(w, h):
+    """圆柱顶/底椭圆的竖向半轴（mm）。"""
+    return min(h * 0.12, w * 0.15)
+
+
+def text_area(shape, w, h):
+    """形状内可放文字的矩形（宽, 高），mm。椭圆取内接矩形，菱形取中间一半。"""
+    if shape == 'ellipse':
+        return w * 0.7071, h * 0.7071
+    if shape == 'diamond':
+        return w * 0.5, h * 0.5
+    if shape == 'cylinder':
+        return w, h - 2 * cyl_cap(w, h)
+    return w, h
+
+
+def shape_outline(shape, x, y, w, h, ry, n=72):
+    """PNG 预览用轮廓（Y 向下）：返回 (闭合外轮廓点列, [额外只描线的折线, ...])。"""
+    if shape == 'ellipse':
+        cx, cy = x + w / 2, y + h / 2
+        return [(cx + w / 2 * math.cos(2 * math.pi * i / n), cy + h / 2 * math.sin(2 * math.pi * i / n)) for i in range(n)], []
+    if shape == 'diamond':
+        return [(x + w / 2, y), (x + w, y + h / 2), (x + w / 2, y + h), (x, y + h / 2)], []
+    # cylinder：柱身 + 顶盖前沿
+    cx = x + w / 2
+    half = n // 2
+    top_back = [(cx - w / 2 * math.cos(math.pi * i / half), y + ry - ry * math.sin(math.pi * i / half)) for i in range(half + 1)]
+    bottom_front = [(cx + w / 2 * math.cos(math.pi * i / half), y + h - ry + ry * math.sin(math.pi * i / half)) for i in range(half + 1)]
+    outline = top_back + bottom_front                   # 左上 → 顶盖后沿 → 右上 → 右下 → 底部前沿 → 左下
+    top_front = [(cx - w / 2 * math.cos(math.pi * i / half), y + ry + ry * math.sin(math.pi * i / half)) for i in range(half + 1)]
+    return outline, [top_front]
+
+
+def shape_geom(shape, w, h, k, nofill, noline):
+    """非矩形的 Visio Geometry 段（单位英寸，Y 向上，全部写成 Width/Height 公式，缩放时跟随）。"""
+    head = (f'<Cell N="NoFill" V="{nofill}"/><Cell N="NoLine" V="{noline}"/>'
+            f'<Cell N="NoShow" V="0"/><Cell N="NoSnap" V="0"/>')
+
+    def pt(T, ix, fx, fy, extra=''):
+        return (f'<Row T="{T}" IX="{ix}"><Cell N="X" V="{w*fx:.6f}" F="Width*{fx:g}"/>'
+                f'<Cell N="Y" V="{h*fy:.6f}" F="Height*{fy:g}"/>{extra}</Row>')
+
+    if shape == 'ellipse':
+        return (f'<Section N="Geometry" IX="0">{head}<Row T="Ellipse" IX="1">'
+                f'<Cell N="X" V="{w/2:.6f}" F="Width*0.5"/><Cell N="Y" V="{h/2:.6f}" F="Height*0.5"/>'
+                f'<Cell N="A" V="{w:.6f}" F="Width*1"/><Cell N="B" V="{h/2:.6f}" F="Height*0.5"/>'
+                f'<Cell N="C" V="{w/2:.6f}" F="Width*0.5"/><Cell N="D" V="{h:.6f}" F="Height*1"/></Row></Section>')
+    if shape == 'diamond':
+        return (f'<Section N="Geometry" IX="0">{head}' + pt('MoveTo', 1, 0.5, 0) + pt('LineTo', 2, 1, 0.5)
+                + pt('LineTo', 3, 0.5, 1) + pt('LineTo', 4, 0, 0.5) + pt('LineTo', 5, 0.5, 0) + '</Section>')
+    # cylinder：Y 向上，顶盖中心在 1-k，底椭圆中心在 k；椭圆竖向半轴 = Height*k
+    ratio = (w / 2) / (h * k)
+    d_f = f'Width/(Height*{2 * k:g})'
+
+    def arc(ix, fx, fy, ay):
+        return pt('EllipticalArcTo', ix, fx, fy,
+                  f'<Cell N="A" V="{w/2:.6f}" F="Width*0.5"/><Cell N="B" V="{h*ay:.6f}" F="Height*{ay:g}"/>'
+                  f'<Cell N="C" V="0"/><Cell N="D" V="{ratio:.6f}" F="{d_f}"/>')
+    body = (f'<Section N="Geometry" IX="0">{head}' + pt('MoveTo', 1, 0, 1 - k) + pt('LineTo', 2, 0, k)
+            + arc(3, 1, k, 0) + pt('LineTo', 4, 1, 1 - k) + arc(5, 0, 1 - k, 1) + '</Section>')
+    cap = (f'<Section N="Geometry" IX="1"><Cell N="NoFill" V="1"/><Cell N="NoLine" V="{noline}"/>'
+           f'<Cell N="NoShow" V="0"/><Cell N="NoSnap" V="0"/>' + pt('MoveTo', 1, 0, 1 - k)
+           + arc(2, 1, 1 - k, 1 - 2 * k) + '</Section>')
+    return body + cap
 
 
 def textwidth(s, pt):
