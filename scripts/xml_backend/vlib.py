@@ -251,6 +251,49 @@ class Fig:
                     arrowhead(d, pts[1], pts[0], ah, it['color'])
         img.save(path, dpi=(int(S * 25.4), int(S * 25.4)))
 
+    # ---------- self-check ----------
+    def check(self, verbose=True):
+        """文字溢出自检（对应 COM 路线 VDraw.check() 的「文字溢出」部分）。
+
+        只按显式换行 '\n' 分行（XML 后端不自动折行）：逐行量宽，超出框内宽
+        （框宽 − 2×1.5 mm 边距）或总行高超出框高即报。量宽优先用预览所用字体，
+        字体不可用时退回 textwidth() 估算。返回问题列表，空表示通过。
+        """
+        issues = []
+        for it in self.items:
+            if it['kind'] != 'box' or not it['text']:
+                continue
+            _fill, _line, _dash, _tc, bold, size, _lw = self.styles[it['style']]
+            sz = it['size'] or size
+            bd = it['bold'] if it['bold'] is not None else bold
+            lines = it['text'].split('\n')
+            S = 10.0
+            # CJK 字符一律按全角（1 em）计——不依赖预览字体是否真含 CJK 字形；
+            # 其余字符用预览字体实测，字体不可用时退回 textwidth() 估算。
+            try:
+                fnt = _font(bd, int(round(sz * 0.3528 * S)))
+            except Exception:
+                fnt = None
+
+            def width(ln, fnt=fnt, sz=sz):
+                cjk = sum(1 for ch in ln if ord(ch) > 0x2E80)
+                rest = ''.join(ch for ch in ln if ord(ch) <= 0x2E80)
+                w_rest = fnt.getlength(rest) / S if (fnt and rest) else textwidth(rest, sz)
+                return cjk * sz * 0.3528 + w_rest
+            inner_w = it['w'] - 3.0
+            need_w = max(width(ln) for ln in lines)
+            need_h = sz * 0.3528 * 1.25 * len(lines) + (1.2 if it['valign'] == 't' else 0.0)
+            name = it['id'] or it['text'].split('\n')[0][:12]
+            if need_w > inner_w + 0.05:
+                issues.append(f'[文字溢出] {name!r} {sz}pt 最宽行需 {need_w:.1f} mm，框内宽 {inner_w:.1f} mm')
+            if need_h > it['h'] + 0.05:
+                issues.append(f'[文字溢出] {name!r} {sz}pt {len(lines)} 行需高 {need_h:.1f} mm，框高 {it["h"]:.1f} mm')
+        if verbose:
+            print('  [文字溢出] ' + ('无' if not issues else f'{len(issues)} 处'))
+            for x in issues:
+                print('    ' + x)
+        return issues
+
     # ---------- glue helpers ----------
     def _glue_targets(self):
         """Shapes a connector end may attach to: bordered boxes and containers (not plain text, not container title bands)."""

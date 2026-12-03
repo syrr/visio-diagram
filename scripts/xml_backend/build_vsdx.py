@@ -34,3 +34,4 @@ if __name__ == '__main__':
         build_vsdx(f, a.template, os.path.join(a.outdir, f'fig{name}.vsdx'))
         f.render_png(os.path.join(a.outdir, f'fig{name}.png'), S=10)
         print(name, f'{f.W}x{f.H}mm')
+        f.check()                     # 文字溢出自检（只报告，不中断）
