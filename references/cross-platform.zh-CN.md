@@ -59,7 +59,8 @@ python scripts/word_insert.py 方案.docx --placeholder "{{FIG:demo-1}}" --image
 | `legend()` | `f.legend(x, y, [(label, dashed, color), ...])` |
 | `check()` | `f.check()`（文字溢出）+ `f.glue_report()`；build 脚本会自动调用 `check()` |
 | `export_all("out/图N1")` | `build_vsdx.py figspecs.py out/`，要 EMF 再跑 `visio_finish.py out/` |
-| `oval()`、`reroute()`、`merge_texts()` | 暂无对应；椭圆、菱形、圆柱计划作为 XML 后端图形补上 |
+| `oval()` | `f.ellipse(id, x, y, w, h, text, style)`；另有 `f.diamond(...)`（判定）、`f.cylinder(...)`（数据库 / 存储） |
+| `reroute()`、`merge_texts()` | 无需对应：`Fig` 直接写好连线几何与文字位置，不需要这两步 |
 
 
 ## 主题
@@ -80,7 +81,7 @@ VISIO_THEME=mono python scripts/xml_backend/build_vsdx.py assets/example_xml_flo
 一份文档只用一套主题（见 `visio-style-rules.zh-CN.md` §6）。ok/warn 是语义色，除 mono 外各主题相同；每套主题的文字/填充对比度均 ≥ 4.5:1（见 `tests/test_xml_backend.py` 的对比度测试）。
 
 ## 文件
-- `vlib.py`：绘图 DSL（box / text / container / line / conn / legend），输出 Visio 页面 XML 与 PNG 预览；单位 mm，左上原点，Y 向下。
+- `vlib.py`：绘图 DSL（box / ellipse / diamond / cylinder / text / container / line / conn / legend），输出 Visio 页面 XML 与 PNG 预览；单位 mm，左上原点，Y 向下。
 - `vsdxpkg.py`：模板目录 + 新 page1.xml → vsdx，按图尺寸改页面大小。
 - `extract_vsdx.py`：从 docx 解出全部嵌入 vsdx，保留每张图原有的样式表与窗口部件。
 - `build_docx.py`：逐图替换嵌入 vsdx 与预览，设置对象尺寸并锁定纵横比。
@@ -94,6 +95,7 @@ VISIO_THEME=mono python scripts/xml_backend/build_vsdx.py assets/example_xml_flo
 默认字体按操作系统选取（`scripts/font_support.py`，COM 与 XML 两条路线共用）：Windows＝Arial + Microsoft YaHei；macOS＝Helvetica Neue + PingFang SC；Linux＝fontconfig 检测的系统字体（如 Noto Sans CJK）。PNG 预览用同一字体；Visio XML 里 `Font`/`AsianFont` 分别写 Latin/CJK 字体族。可用环境变量覆盖：`VISIO_FONT_LATIN` / `VISIO_FONT_CJK`（字体族）与 `VISIO_FONT_{LATIN,CJK}{,_BOLD}_FILE`（预览度量字体文件）；旧变量 `VISIO_KIT_FONT_R/B`（.ttc 序号 `VISIO_KIT_FONT_INDEX`）仍兼容。找不到字体时报错，不静默换用无关字体。
 
 ## 已知限制
+- 椭圆、菱形只在四边中点有连接点（`f=0.5`）；圆柱的左右边还可取顶/底椭圆之间的任意 `f`。其他取值直接报错，不会粘到轮廓之外。可放文字的区域按内接区域算（椭圆约 71%、菱形 50%、圆柱为顶盖以下），`check()` 也按它量。
 - 只做整页重绘，不在原图上局部修改，也不处理主控形状、主题继承和模具。
 - 连线是带显式几何行的 1-D 形状，每个几何点都写公式：拖动时端点和线身一起跟随，中间折点按比例伸缩但不会自动重新走线（与 COM 后端的 connect() 一致）。
 - 复杂公式的缓存值由脚本计算，建议有条件时用 `visio_finish.py --verify-only` 核对。
