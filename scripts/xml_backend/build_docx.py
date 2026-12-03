@@ -54,6 +54,8 @@ def build(src, figspecs, templates, out, preview=None, theme=None):
             f = fn()
             png = f'fig{name}.png'
             f.render_png(os.path.join(outdir, png), S=10)
+            for msg in f.check(verbose=False):          # 文字溢出自检（只报告，不中断）
+                print(f'图 {name} {msg}')
             # vsdx：优先用该图原有嵌入的解包目录（保留原样式表），没有则用空白模板
             emb = f'Microsoft_Visio_Drawing{suf}.vsdx'
             tpl = os.path.join(templates, f'Microsoft_Visio_Drawing{suf}')
