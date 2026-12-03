@@ -1,7 +1,7 @@
 ---
 name: visio-diagram
 version: "1.0.1-beta"
-description: 跨平台生成原生可编辑 Visio 图并嵌入 Word 文档。无 Visio 环境（Linux/macOS/CI/沙箱）用 XML 后端直接产出可编辑 .vsdx + PNG 预览并写回 docx；Windows 装有 Visio 时可用 COM 路线产出矢量 .emf。当用户要求画架构图 / 流程图 / 泳道图 / 模块关系图 / 数据流向图，或要求把图嵌入 docx，或提到 Visio、vsdx、技术方案配图、总体设计方案插图时使用。适用于中文工程技术文档配图，自带文字溢出自检与 docx 版式核对。
+description: 跨平台生成原生可编辑 Visio 图并嵌入 Word 文档。无 Visio 环境（Linux/macOS/CI/沙箱）用 XML 后端直接产出可编辑 .vsdx + PNG 预览并写回 docx；Windows 装有 Visio 时可再经 Visio 收尾（visio_finish.py）得到矢量 .emf。当用户要求画架构图 / 流程图 / 泳道图 / 模块关系图 / 数据流向图，或要求把图嵌入 docx，或提到 Visio、vsdx、技术方案配图、总体设计方案插图时使用。适用于中文工程技术文档配图，自带文字溢出自检与 docx 版式核对。
 agent_created: true
 ---
 
@@ -9,16 +9,17 @@ agent_created: true
 
 # Visio 绘图与文档嵌图
 
-## 两条路线（先选对再开工）
+## 唯一绘图路线，Visio 只做可选收尾
 
-| 场景 | 用哪条 | 入口 |
+| 步骤 | 工具 | 平台 |
 |---|---|---|
-| 无 Visio（Linux / macOS / CI / Agent 沙箱） | **XML 后端**：纯 Python 生成可编辑 vsdx + PNG 预览，可写回 docx | `scripts/xml_backend/`，见 `references/cross-platform.zh-CN.md` |
-| Windows + 桌面版 Visio，需要矢量 EMF 或 Visio 实时渲染 | **COM 路线**：驱动本机 Visio，产出 `.vsdx` + 矢量 `.emf` + `.png` 三件套 | `scripts/visio_lib.py`（本文余下章节） |
-| Windows + Visio，要验证 XML 后端产物 | 组合：XML 后端生成 → `visio_finish.py` 验证/收尾（重算、导出 EMF） | `scripts/xml_backend/visio_finish.py` |
+| **画图**（始终） | **XML 后端**：`scripts/xml_backend/vlib.py` 的 `Fig` → 可编辑 vsdx + PNG 预览，含文字溢出自检，可写回 docx | 任意（Linux / macOS / Windows / CI / Agent 沙箱） |
+| 验证 / 收尾（可选） | `scripts/xml_backend/visio_finish.py`：重算、拖动测试、导出矢量 `.emf`（docx 或一个目录的 vsdx 均可） | Windows + 桌面版 Visio |
+| 嵌入 | `build_docx.py`，或用 EMF 走 `word_insert.py` / `replace_ole.py` | 任意 / Windows + Word |
 
-★ 判断口诀：**本机有没有 VISIO.EXE**。没有就走 XML 后端（别试图装 COM 依赖）；有且要 EMF 才走 COM。
-XML 后端产物同样是原生可编辑 Visio 对象（连接点、粘附公式、连线自带文本齐全），差别只在预览是 PNG 而非矢量 EMF。
+★ 判断口诀：**画图一律走 XML 后端。** 本机有 VISIO.EXE 且文档要矢量 EMF 时，再对产物跑 `visio_finish.py`；这一步失败也照样交付 PNG 预览。
+XML 后端产物是原生可编辑 Visio 对象（连接点、粘附公式、连线自带文本齐全）。
+旧的 COM 绘图 DSL（`scripts/visio_lib.py` 的 `VDraw`）**已弃用**：现有脚本仍可运行，会发出 `DeprecationWarning`，但不再加新功能。迁移见 `references/cross-platform.zh-CN.md`「从 VDraw 迁移」。
 
 ### XML 后端速览（跨平台，30 秒上手）
 
@@ -26,6 +27,8 @@ XML 后端产物同样是原生可编辑 Visio 对象（连接点、粘附公式
 pip install pillow
 # 1) 独立 vsdx + PNG 预览（照 assets/example_xml_flowchart.py 写 FIGS）
 python scripts/xml_backend/build_vsdx.py assets/example_xml_flowchart.py out/
+#    可选，Windows + Visio：在每个 vsdx 旁导出矢量 EMF
+python scripts/xml_backend/visio_finish.py out/
 # 2) 重绘 docx 里已有的嵌入 Visio 图（原稿只读，无需 Word/Visio）
 python scripts/xml_backend/inspect_visio_docx.py 方案.docx              # 诊断现状
 python scripts/xml_backend/extract_vsdx.py 方案.docx work/templates     # 解出逐图模板
@@ -35,9 +38,9 @@ python scripts/xml_backend/inspect_visio_docx.py out.docx               # 复查
 python -m unittest discover -s tests -v
 ```
 
-字体按操作系统取默认（Windows=Arial+微软雅黑 / macOS=Helvetica Neue+苹方 / Linux=fontconfig 检测），环境变量 `VISIO_FONT_LATIN/CJK`、`VISIO_FONT_*_FILE` 可覆盖。XML 后端主题（默认 `tech-cn`，不写不变）：单图 `Fig(W, H, theme="mono")`，整批 `build_vsdx.py / build_docx.py --theme mono`。可选 `mono`（黑白印刷）；一份文档只用一套，主题只换颜色不换语义。完整说明与已知限制见 **`references/cross-platform.zh-CN.md`**。以下为 COM 路线专属内容。
+字体按操作系统取默认（Windows=Arial+微软雅黑 / macOS=Helvetica Neue+苹方 / Linux=fontconfig 检测），环境变量 `VISIO_FONT_LATIN/CJK`、`VISIO_FONT_*_FILE` 可覆盖。XML 后端主题（默认 `tech-cn`，不写不变）：单图 `Fig(W, H, theme="mono")`，整批 `build_vsdx.py / build_docx.py --theme mono`。可选 `mono`（黑白印刷）；一份文档只用一套，主题只换颜色不换语义。完整说明与已知限制见 **`references/cross-platform.zh-CN.md`**。下文标「COM 路线」的章节描述已弃用的 `VDraw` DSL，仅为旧脚本保留；画幅（第 1 步）、嵌入 Word（第 4 步）、交付前核对（第 5 步）与样式规则对所有图都适用。
 
-两条路线都适用于需要**精确控制版式**的中文工程文档配图。不适用于随手画示意图（那种场景用内联 SVG 更快）。
+本 skill 适用于需要**精确控制版式**的中文工程文档配图。不适用于随手画示意图（那种场景用内联 SVG 更快）。
 
 ## 何时使用
 
@@ -55,7 +58,7 @@ python -m unittest discover -s tests -v
 
 ---
 
-## 前置检查（COM 路线，每次开工前先做）
+## 前置检查（COM 路线：旧 `VDraw` 脚本与 `visio_finish.py`）
 
 ```bash
 # 1) Visio 是否安装
@@ -91,7 +94,7 @@ uv venv --python 3.12 .venv-vision && .venv-vision/Scripts/pip install pywin32 p
 
 ---
 
-## 工作流（COM 路线）
+## 工作流（COM 路线，已弃用的 `VDraw` DSL）
 
 ### 第 1 步：确定画幅
 
@@ -342,7 +345,7 @@ Word 实测：页数、**最宽表格 vs 栏宽**、每张图尺寸、表格内�
 
 | 文件 | 用途 |
 |---|---|
-| `visio_lib.py` | 绘图引擎：`VDraw` 类（支持 `with`，退出自动 close）+ `text_extent_mm()` 字体度量 + `check_env()` 环境前置检查 |
+| `visio_lib.py` | 旧 COM 绘图引擎（**`VDraw` 已弃用**，新图用 XML 后端）：`VDraw` 类（支持 `with`，退出自动 close）+ `text_extent_mm()` 字体度量 + `check_env()` 环境前置检查 |
 | `xml_backend/` | **跨平台 XML 后端**：`vlib.py` 绘图 DSL → 可编辑 vsdx + PNG；`build_vsdx.py` / `build_docx.py` / `extract_vsdx.py` / `inspect_visio_docx.py` / `visio_finish.py`（Windows 验证收尾）。见 `references/cross-platform.zh-CN.md` |
 | `font_support.py` | 跨平台默认字体（Windows=Arial+微软雅黑 / macOS=Helvetica Neue+苹方 / Linux=fontconfig），两条路线共用；`VISIO_FONT_*` 环境变量覆盖 |
 | `theme.py` | 三套配色主题 + 字体文件映射 |
@@ -368,7 +371,7 @@ Word 实测：页数、**最宽表格 vs 栏宽**、每张图尺寸、表格内�
 
 | 文件 | 内容 |
 |---|---|
-| `example_flowchart.py` | 最小可运行示例（约 60 行画一张带闭环与图例的流程图），照抄改内容即可 |
+| `example_flowchart.py` | 旧 `VDraw` 示例（已弃用，仅供迁移旧脚本时对照） |
 | `example_xml_flowchart.py` | XML 后端最小示例（跨平台，无需 Visio），照抄写 FIGS 即可 |
 
 ---

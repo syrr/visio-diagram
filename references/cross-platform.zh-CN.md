@@ -4,16 +4,24 @@
 
 `scripts/xml_backend/` 直接生成 Visio 页面 XML 并打包为 vsdx，不需要 Windows、Visio 或 pywin32，Linux / macOS / Windows 都能运行。产物仍是原生可编辑的 Visio 对象：连接点、端点粘附（`PAR(PNT())` 公式 + `<Connects>`）、连线自带文本都按 Visio 规范写入，拖动形状时连线端点跟随。
 
-## 与 COM 后端的分工
-| | COM（visio_lib.py） | XML 后端 |
-|---|---|---|
-| 运行环境 | Windows + 桌面版 Visio | 任意平台，仅需 Python 3.8+ 和 Pillow |
-| 速度与确定性 | 较慢，受 Visio 版本影响 | 秒级，同样输入同样输出，可做差异比对 |
-| Word 预览 | 矢量 EMF | 高 DPI PNG（在 Visio 里双击编辑后自动重新生成） |
-| 公式缓存值 | Visio 当场重算 | 脚本自己算好写入 |
-| 适合 | 需要 EMF、或在原图上局部修改 | 批量生成、整页重绘、CI、AI Agent 沙箱 |
+## 唯一绘图路线，Visio 只做可选收尾
+自 2026-12 起，新图**只用** XML 后端这一套绘图 DSL。不再用 Visio（COM）画图；在装有 Visio 的 Windows 上，它只通过 `visio_finish.py` 做可选的验证与收尾：
 
-两者可以组合：用 XML 后端生成，在装有 Visio 的 Windows 上用 `visio_finish.py` 做验证与收尾（重算、导出 EMF、Visio 另存），这一步失败不影响交付。
+| 步骤 | 工具 | 平台 |
+|---|---|---|
+| 画图 | `vlib.Fig` → `build_vsdx.py` / `build_docx.py`（可编辑 vsdx + PNG，含文字溢出自检） | 任意 |
+| 验证（可选） | `visio_finish.py --verify-only`：缓存值、粘附、拖动测试 | Windows + Visio |
+| 收尾（可选） | `visio_finish.py`：重算、导出矢量 EMF、Visio 另存、回写 | Windows + Visio |
+| 嵌入 | `build_docx.py`（任意平台），或用 EMF 走 `word_insert.py` / `replace_ole.py`（Windows + Word） | — |
+
+收尾失败不影响交付，PNG 预览保留。旧的 COM 绘图 DSL（`visio_lib.py` 的 `VDraw`）**已弃用**：现有脚本仍可运行，会发出 `DeprecationWarning`，但不再加新功能——两套 DSL 并存只会各自漂移。
+
+| | 旧 COM DSL（`VDraw`，已弃用） | XML 后端 |
+|---|---|---|
+| 运行环境 | Windows + 桌面版 Visio | 任意平台，仅需 Python 3.9+ 和 Pillow |
+| 速度与确定性 | 较慢，受 Visio 版本影响 | 秒级，同样输入同样输出，可做差异比对 |
+| Word 预览 | 矢量 EMF | 高 DPI PNG；经 `visio_finish.py` 后为矢量 EMF |
+| 公式缓存值 | Visio 当场重算 | 脚本算好写入；`visio_finish.py` 会重算 |
 
 ## 用法
 ```bash
@@ -34,7 +42,25 @@ python -m unittest discover -s tests -v
 # 4. 可选：Windows + Visio 验证与收尾（需 pywin32）
 python scripts/xml_backend/visio_finish.py out.docx --verify-only --report r.json
 python scripts/xml_backend/visio_finish.py out.docx final.docx
+#    build_vsdx.py 产出的独立图：在每个 vsdx 旁写 out/<名>.emf
+python scripts/xml_backend/visio_finish.py out/
+python scripts/word_insert.py 方案.docx --placeholder "{{FIG:demo-1}}" --image out/figdemo-1.emf
 ```
+
+## 从 VDraw 迁移
+| `VDraw`（已弃用） | XML 后端（`Fig`） |
+|---|---|
+| `VDraw(w, h, theme=...)` | `Fig(W, H, theme=...)`；由 `FIGS` 里登记的函数返回 |
+| `rect()` / `box(title, body)` / `step_box(title, body)` | `f.box(id, x, y, w, h, "标题\n说明", style)`；样式 `node` `key` `dark` `ext` `ok` `warn` `soft` |
+| `text()` | `f.text(x, y, w, h, text, style)` |
+| `lane(...)` | `f.container(id, x, y, w, h, title, dashed=True)` |
+| `connect(a, cp, b, cp, via=[...])` | `f.conn(a, side, b, side, fa=, fb=, via=[...], label=...)`；边 `t` `b` `l` `r` |
+| `line()` / `poly()` / `h_arrow()` / `v_arrow()` | `f.line([(x1, y1), (x2, y2), ...], arrow='end')` |
+| `legend()` | `f.legend(x, y, [(label, dashed, color), ...])` |
+| `check()` | `f.check()`（文字溢出）+ `f.glue_report()`；build 脚本会自动调用 `check()` |
+| `export_all("out/图N1")` | `build_vsdx.py figspecs.py out/`，要 EMF 再跑 `visio_finish.py out/` |
+| `oval()`、`reroute()`、`merge_texts()` | 暂无对应；椭圆、菱形、圆柱计划作为 XML 后端图形补上 |
+
 
 ## 主题
 主题只换颜色，不换语义角色、版式、字号与连线规则；定义在 `scripts/theme.py` 的 `XML_PALETTES`，与 COM 主题共用注册表（`theme.py` 的 `THEMES`），两条路线同名同义。默认 `tech-cn`，不写主题时外观不变。

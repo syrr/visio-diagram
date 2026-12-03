@@ -4,53 +4,55 @@
 
 用代码画可编辑的 Visio 图，并嵌进 Word —— 不用再手动拖形状。
 
-每张图导出三件套：`.vsdx`（原生可编辑）· `.emf`（矢量，供 Word / PPT）· `.png`（预览）。
+每张图产出 `.vsdx`（原生可编辑）和 `.png`（预览）；在装有 Visio 的 Windows 上还可导出 `.emf`（矢量，供 Word / PPT）。
 
 ## 为什么用它
 
 - **图一直可编辑：** 连接线胶在连接点上，挪框时端点跟随，不用再手动重画箭头。
 - **自动自检：** 出图前做文字溢出自检和箭头对齐审计，提前发现版式问题。
 - **Word 就绪：** 按占位符嵌入，或嵌成双击可进 Visio 改图的 OLE 对象。
-- **不装 Visio 也能用：** XML 后端在 Linux / macOS / Windows 上生成同样的可编辑 `.vsdx`，只需 Python 和 Pillow。
+- **不装 Visio 也能画：** 绘图走 XML 后端，Linux / macOS / Windows 上都只需 Python 和 Pillow；Visio 只在需要矢量 EMF 时用于收尾。
 
 ## 快速安装
 
 ```bash
 git clone https://github.com/syrr/visio-diagram.git
 cd visio-diagram
-pip install pywin32 pillow   # 只有 Windows + Visio 才需要 pywin32
+pip install pillow           # 画图只需要它（任意平台）
+pip install pywin32          # 可选：Windows + Visio 上导出矢量 EMF、用 Word COM 嵌图
 ```
-
-没装 Visio？只需 `pip install pillow`，XML 后端不需要别的。
 
 ## 快速上手
 
-有 Visio（Windows）：
+照 `assets/example_xml_flowchart.py` 写一个返回 `Fig` 的函数并登记到 `FIGS`：
 
 ```python
-import sys
-sys.path.insert(0, "scripts")
-from visio_lib import VDraw
+from vlib import Fig
 
-with VDraw(150, 108) as d:      # 画布 mm，左上原点
-    d.lane(0, 0, 150, 74, "处理链路")
-    d.step_box(6, 12, 42, 26, "① 环节一", "说明文字")
-    d.h_arrow(48, 25, 60)
-    d.check()                   # 文字溢出自检
-    d.export_all("out/图N1")    # 导出 .vsdx / .emf / .png
+def flow():
+    f = Fig(150, 70)                              # 画布 mm，左上原点
+    f.box("read", 6, 8, 36, 10, "读取配置")
+    f.box("chk", 60, 8, 36, 10, "参数校验", "key")
+    f.conn("read", "r", "chk", "l", label="下一步")
+    return f
+
+FIGS = [("N1", "", flow)]
 ```
 
-把图嵌进 Word：
+出图（任意平台，自动做文字溢出自检）：
 
 ```bash
-python scripts/word_insert.py 方案.docx --placeholder "{{FIG:N2}}" --image 图N2.emf
+python scripts/xml_backend/build_vsdx.py figs.py out/     # 写 out/figN1.vsdx + .png
 ```
 
-没装 Visio（任意平台）：
+可选，Windows + Visio：导出矢量 EMF，再按占位符嵌进 Word：
 
 ```bash
-python scripts/xml_backend/build_vsdx.py assets/example_xml_flowchart.py out/
+python scripts/xml_backend/visio_finish.py out/
+python scripts/word_insert.py 方案.docx --placeholder "{{FIG:N1}}" --image out/figN1.emf
 ```
+
+旧的 COM 绘图接口 `VDraw`（`scripts/visio_lib.py`）已弃用，仅为旧脚本保留；迁移对照见 [cross-platform.zh-CN.md](references/cross-platform.zh-CN.md)。
 
 ## 作为 LLM agent 技能
 
@@ -70,7 +72,7 @@ git clone https://github.com/syrr/visio-diagram.git ~/.claude/skills/visio-diagr
 
 完整参考见 [SKILL.zh-CN.md](SKILL.zh-CN.md) 与 [references/](references/)，包括跨平台 XML 后端（[cross-platform.zh-CN.md](references/cross-platform.zh-CN.md)）和避坑清单（[pitfalls.zh-CN.md](references/pitfalls.zh-CN.md)）。
 
-环境要求：COM 路线需要 Windows + 桌面版 Visio、Python 3.9–3.13、`pywin32`、`Pillow` 和中文字体（默认微软雅黑）。
+环境要求：Python 3.9–3.13、`Pillow` 和中文字体；导出 EMF 另需 Windows + 桌面版 Visio 与 `pywin32`。
 
 ## 许可证
 
