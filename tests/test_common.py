@@ -136,5 +136,70 @@ class TestXmlFirst(unittest.TestCase):
                 visio_lib.VDraw(10, 10)
 
 
+class TestFigShapes(unittest.TestCase):
+    def fig(self):
+        f = vlib.Fig(160, 60)
+        f.ellipse('s', 4, 20, 30, 14, '开始')
+        f.diamond('d', 46, 14, 40, 26, '通过?', 'key')
+        f.cylinder('db', 100, 10, 26, 34, '配置库', 'ext')
+        f.box('ok', 132, 22, 24, 10, '执行', 'ok')
+        f.conn('s', 'r', 'd', 'l')
+        f.conn('d', 'r', 'db', 'l')
+        f.conn('db', 'r', 'ok', 'l', fa=0.6)
+        f.conn('d', 'b', 'ok', 'b', mid=55)
+        return f
+
+    def test_all_ends_glued_and_xml_valid(self):
+        import xml.dom.minidom
+        f = self.fig()
+        self.assertEqual(f.glue_report(), (8, 8))
+        x = f.visio_xml()
+        xml.dom.minidom.parseString(x if isinstance(x, str) else x.decode('utf8'))
+        self.assertIn('T="Ellipse"', x)
+        self.assertIn('T="EllipticalArcTo"', x)
+        self.assertIn('N="TxtPinY"', x)              # 圆柱文字块在顶盖以下
+        self.assertEqual(x.count('<Connect '), 8)
+
+    def test_geometry_is_formula_driven(self):
+        x = vlib.shape_geom('cylinder', 1.0, 2.0, 0.1, 0, 0)
+        self.assertEqual(x.count('<Section N="Geometry"'), 2)
+        self.assertIn('F="Width/(Height*0.2)"', x)
+        for shp in ('ellipse', 'diamond', 'cylinder'):
+            g = vlib.shape_geom(shp, 1.0, 2.0, 0.1, 0, 0)
+            self.assertNotRegex(g, r'<Cell N="[XY]" V="[^"]*"/>', shp)   # 每个点都带公式
+
+    def test_anchor_limits(self):
+        f = self.fig()
+        with self.assertRaises(ValueError):
+            f.anchor('d', 't', 0.3)
+        with self.assertRaises(ValueError):
+            f.anchor('s', 'l', 0.2)
+        with self.assertRaises(ValueError):
+            f.anchor('db', 'l', 0.02)               # 落在顶盖椭圆上
+        self.assertEqual(f.anchor('db', 'r', 0.6), (126, 10 + 34 * 0.6))
+
+    def test_bad_shape_args(self):
+        f = vlib.Fig(50, 50)
+        with self.assertRaises(ValueError):
+            f.box('a', 0, 0, 10, 10, shape='hexagon')
+        with self.assertRaises(ValueError):
+            f.ellipse('b', 0, 0, 10, 10, r=2)
+
+    def test_check_uses_inscribed_area(self):
+        f = vlib.Fig(80, 40)
+        f.box('r', 0, 0, 20, 10, '六个中文字符')   # 矩形内宽 17 mm，6×3.18≈19 mm → 溢出
+        f.diamond('d', 30, 0, 40, 20, '四个汉字')   # 菱形内宽 17 mm，4×3.18≈12.7 mm → 通过
+        f.diamond('e', 0, 20, 24, 16, '四个汉字')   # 菱形内宽 9 mm → 溢出
+        names = sorted(x.split("'")[1] for x in f.check(verbose=False))
+        self.assertEqual(names, ['e', 'r'])
+
+    def test_png_renders(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__('shutil').rmtree, d, True)
+        p = os.path.join(d, 'x.png')
+        self.fig().render_png(p, S=4)
+        self.assertGreater(os.path.getsize(p), 1000)
+
+
 if __name__ == '__main__':
     unittest.main()
