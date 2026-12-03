@@ -229,6 +229,13 @@ def _fix_emf_size(path, png=None):
             from PIL import Image
             with Image.open(png) as im:
                 pw, ph = im.size
+                dpi = im.info.get("dpi")
+            # ★ PNG 未必是 96 DPI：Visio 的「栅格导出分辨率」是用户级设置（可设成
+            #   150/300 DPI 或打印机分辨率）。按 PNG 自带的 pHYs DPI 折回 96 DPI 像素，
+            #   否则 rclBounds 会被放大 dpi/96 倍。无 DPI 信息时按 96 处理（旧行为）。
+            if dpi and dpi[0] and dpi[1] and abs(dpi[0] - 96) > 0.5:
+                pw = int(round(pw * 96.0 / float(dpi[0])))
+                ph = int(round(ph * 96.0 / float(dpi[1])))
             rb[2], rb[3] = rb[0] + pw, rb[1] + ph
         except Exception:
             pass
@@ -288,6 +295,7 @@ class VDraw(object):
             self._link_warns = []                   # 连线方向/穿越自检发现的问题
             self._merged = False                    # merge_texts() 幂等标记
             self._merged_stat = None
+            self._pngs = set()                      # 本会话导出过的 PNG（EMF 图幅修正只信这些）
             # save()/export() 前自动并入文字（可用环境变量 VISIO_MERGE=0 关闭，
             # 或用类属性 VDraw.default_auto_merge=False 关闭 → 便于出「未合并」对照图）
             env = os.environ.get("VISIO_MERGE", "")
@@ -307,13 +315,27 @@ class VDraw(object):
         for c in ("LeftMargin", "RightMargin", "TopMargin", "BottomMargin"):
             self._f(ps, c, "0 mm")
 
-    @staticmethod
-    def _f(obj, cell, formula):
-        """安全写 CellsU：个别属性在某些 Visio 版本上不存在，忽略即可。"""
+    def _f(self, obj, cell, formula):
+        """安全写 CellsU：个别属性在某些 Visio 版本上不存在，写失败不中断绘图。
+
+        ★ 但不再**静默**：失败按 (单元格, 公式, 原因) 去重计数，由 check() 汇总报出。
+          旧版直接 pass —— 主题字段名拼错 / 主题缺字段（如 t.c('green_fill') 回落成
+          字面量 "green_fill" 写进公式）时，Visio 拒绝、异常被吞、图形默默变成默认色。
+          设环境变量 VISIO_STRICT_CELLS=1 可改为立即抛错，便于调试。
+        """
         try:
             obj.CellsU(cell).FormulaU = formula
-        except Exception:
-            pass
+        except Exception as e:
+            if os.environ.get("VISIO_STRICT_CELLS") == "1":
+                raise RuntimeError("写单元格失败 %s = %r：%s" % (cell, formula, e))
+            errs = self.__dict__.setdefault("_cell_errs", {})
+            key = (cell, str(formula), str(e).splitlines()[0][:80] if str(e) else type(e).__name__)
+            errs[key] = errs.get(key, 0) + 1
+
+    def cell_errors(self):
+        """写失败的单元格清单 [(单元格, 公式, 原因, 次数)]，按次数降序。"""
+        errs = self.__dict__.get("_cell_errs", {})
+        return sorted(((c, f, r, n) for (c, f, r), n in errs.items()), key=lambda x: -x[3])
 
     def _blank(self):
         return self.pg.DrawRectangle(0, 0, 1, 1)
@@ -1448,8 +1470,17 @@ class VDraw(object):
             self.merge_texts()
         self.reroute()
         self.pg.Export(p)
-        if p.lower().endswith(".emf"):
-            _fix_emf_size(p, png=os.path.splitext(p)[0] + ".png")
+        if p.lower().endswith(".png"):
+            self._pngs.add(os.path.normcase(p))
+        elif p.lower().endswith(".emf"):
+            # ★ 只用**本会话**导出的同名 PNG：目录里可能留着上次运行的旧 x.png，
+            #   图改过之后按旧尺寸补 rclBounds 会把图幅改错。没有就不补（仍做 96DPI 标定）。
+            png = os.path.splitext(p)[0] + ".png"
+            if os.path.normcase(png) not in self._pngs:
+                print("  [提示] %s：本会话未导出同名 PNG，跳过 rclBounds 补足（建议用 export_all）"
+                      % os.path.basename(p))
+                png = None
+            _fix_emf_size(p, png=png)
         return p
 
     def export_all(self, base, strict=True):
@@ -1517,6 +1548,14 @@ class VDraw(object):
                           % (t, sz, w, h, ln, need))
             else:
                 print("  [文字溢出] 无")
+        errs = self.cell_errors()
+        if verbose:
+            if errs:
+                print("  [单元格写入失败] %d 种（可能是主题字段名错误或该 Visio 版本无此单元格）" % len(errs))
+                for c, f, r, n in errs[:10]:
+                    print("    %-16s = %-24s ×%d  %s" % (c, f[:24], n, r))
+            else:
+                print("  [单元格写入失败] 无")
         cross = self.audit_links()
         if verbose:
             n1, n2 = len(self._link_warns), len(cross)
