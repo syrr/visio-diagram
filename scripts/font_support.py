@@ -6,12 +6,14 @@ Neue + PingFang SC, Linux via fontconfig), plus file resolution that never falls
 back to an unrelated face. Override with VISIO_FONT_LATIN / VISIO_FONT_CJK and
 VISIO_FONT_{LATIN,CJK}{,_BOLD}_FILE.
 """
+import functools
 import os
 import platform
 import shutil
 import subprocess
 
 
+@functools.lru_cache(maxsize=None)   # fc-match 是子进程；结果在进程内不变，缓存避免每次量字都重跑
 def _fontconfig(family):
     exe = shutil.which("fc-match")
     if not exe:
