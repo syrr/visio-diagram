@@ -64,19 +64,21 @@ TXT = '#1A1A1A'
 # 默认主题 tech-cn 的样式表（原有值，原样保留；新主题见 theme.XML_PALETTES）
 STYLES = _xml_palette('tech-cn')['styles']
 DEFAULT_THEME = 'tech-cn'
-_default_theme = DEFAULT_THEME
+_default_theme = None   # 由 set_default_theme()（即 --theme）显式设置；None = 未设置
 
 
 def set_default_theme(name):
     """供 build_vsdx.py / build_docx.py 的 --theme 使用：之后新建的 Fig 默认用该主题。
     显式传 theme= 的 Fig 不受影响。未知主题名立即报错。"""
     global _default_theme
-    _xml_palette(name)  # 校验名字
-    _default_theme = name
+    if name is not None:
+        _xml_palette(name)  # 校验名字
+    _default_theme = name   # None = 清除，回到 VISIO_THEME / tech-cn
 
 
 def get_default_theme():
-    return os.environ.get('VISIO_THEME', _default_theme)
+    """优先级：set_default_theme()/--theme > 环境变量 VISIO_THEME > tech-cn。"""
+    return _default_theme or os.environ.get('VISIO_THEME') or DEFAULT_THEME
 
 
 def list_themes():
@@ -123,7 +125,8 @@ class Fig:
             raise ValueError(f'形状 id {id!r} 重复')
         c = dict(kind='container', id=id, x=x, y=y, w=w, h=h, title=title, dashed=dashed, band=band)
         self.items.append(c)
-        self.boxes[id] = dict(x=x, y=y, w=w, h=h)
+        if id:
+            self.boxes[id] = dict(x=x, y=y, w=w, h=h)
         if title and band:
             bw = tw or max(30, len(title) * 3.6 + 8)
             self.box(None, x, y, bw, 6.5, title, 'band', 'c', 0)['band_of'] = id
@@ -364,7 +367,8 @@ class Fig:
                      f'<Cell N="VerticalAlign" V="{0 if valign=="t" else 1}"/>']
             body = ''.join(cells)
             body += char(tc, size, bold)
-            body += f'<Section N="Paragraph"><Row IX="0"><Cell N="HorzAlign" V="{ {'l': 0, 'c': 1, 'r': 2}[align] }"/><Cell N="SpLine" V="-1.15" U="PER"/></Row></Section>'
+            ha = {'l': 0, 'c': 1, 'r': 2}[align]   # 先求值：单引号 f-string 内嵌单引号需 3.12+（PEP 701）
+            body += f'<Section N="Paragraph"><Row IX="0"><Cell N="HorzAlign" V="{ha}"/><Cell N="SpLine" V="-1.15" U="PER"/></Row></Section>'
             if k in cpts:
                 body += conn_section(wi, hi, cpts[k])
             body += rect_geom(wi, hi, 0 if fill else 1, 0 if line else 1)
