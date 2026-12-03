@@ -18,7 +18,7 @@ def main(docx, out):
                for r in re.findall(r'<Relationship [^>]*?/>', rels)}
         n = 0
         for i, m in enumerate(re.finditer(r'<w:object [^>]*>.*?</w:object>', doc, flags=re.S), 1):
-            ids = re.findall(r'r:id="(rId\d+)"', m.group(0))
+            ids = re.findall(r'r:id="([^"]+)"', m.group(0))   # Word 的 rId 不一定是 rId+数字
             emb = [rid[x] for x in ids if x in rid and rid[x].lower().endswith('.vsdx')]
             if not emb:
                 continue

@@ -98,9 +98,22 @@ def build(src, figspecs, templates, out, preview=None, theme=None):
 
         _write(rels_p, rels)
         _write(doc_p, doc)
-        for o in removed:
-            if f'Target="{o}"' not in rels:
-                os.remove(os.path.join(dx, 'word', o))
+        # 旧预览图：去重（多张图可能共用一张预览），且要扫描**所有** .rels ——
+        # 页眉/页脚/脚注等部件也可能引用同一 media，只看 document.xml.rels 会误删。
+        other_rels = []
+        for root, _, fs in os.walk(dx):
+            for fn_ in fs:
+                rp = os.path.join(root, fn_)
+                if fn_.endswith('.rels') and os.path.abspath(rp) != os.path.abspath(rels_p):
+                    other_rels.append(_read(rp))
+        for o in dict.fromkeys(removed):
+            base = os.path.basename(o)
+            still_used = f'Target="{o}"' in rels or any(
+                re.search(r'Target="[^"]*/' + re.escape(base) + '"', r) or f'Target="{base}"' in r
+                for r in other_rels)
+            path = os.path.join(dx, 'word', o)
+            if not still_used and os.path.exists(path):
+                os.remove(path)
         ct_p = os.path.join(dx, '[Content_Types].xml')
         ct = _read(ct_p)
         if 'Extension="png"' not in ct:
