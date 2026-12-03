@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
 """
+★ 已弃用：这是旧 COM 绘图 DSL（VDraw）的示例，仅供迁移旧脚本时对照。
+  新图请照 assets/example_xml_flowchart.py 用 XML 后端绘制。
+
 最小可运行示例：画一张「三环节 + 闭环」的流程图，导出三件套并自检。
 
 跑法（在 skill 目录下）：

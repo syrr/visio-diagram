@@ -30,6 +30,7 @@ visio_lib —— 通过 COM 驱动本机 Visio 绘制矢量图。
 import math
 import os
 import re
+import warnings
 try:
     import win32com.client as win32
 except ImportError:      # 缺 pywin32 时让 check_env() 能友好报告，而非 import 即崩
@@ -268,9 +269,19 @@ GEOM_SEC = 10
 
 
 class VDraw(object):
-    """一个 Visio 绘图会话 = 一个页面。"""
+    """一个 Visio 绘图会话 = 一个页面。
+
+    ★ 已弃用（2026-12）：新图请用跨平台 XML 后端 scripts/xml_backend/vlib.py 的 Fig 绘图，
+      需要矢量 EMF 时再用 xml_backend/visio_finish.py 经 Visio 收尾导出。两套绘图 DSL
+      并存会各自漂移，VDraw 只为旧脚本保留，不再加新功能。迁移对照见
+      references/cross-platform.md「从 VDraw 迁移」。
+    """
     default_auto_merge = True                   # 子类/脚本可改；见 __init__
     def __init__(self, w=300.0, h=170.0, visible=False, theme="tech-cn"):
+        warnings.warn(
+            "VDraw（COM 绘图 DSL）已弃用：新图请用 scripts/xml_backend/vlib.py 的 Fig 绘图，"
+            "需要矢量 EMF 时用 xml_backend/visio_finish.py 收尾。见 references/cross-platform.md。",
+            DeprecationWarning, stacklevel=2)
         if win32 is None:
             raise RuntimeError("缺少 pywin32（COM 依赖）：pip install pywin32（可先跑 check_env()）")
         self.W, self.H = float(w), float(h)
