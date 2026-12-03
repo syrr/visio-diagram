@@ -4,16 +4,24 @@
 
 `scripts/xml_backend/` generates Visio page XML directly and packages it as vsdx, with no need for Windows, Visio, or pywin32 — it runs on Linux, macOS, and Windows alike. The output is still natively editable Visio objects: connection points, endpoint gluing (`PAR(PNT())` formulas + `<Connects>`), and connector-owned text are all written per the Visio spec, so connector endpoints follow when you drag a shape.
 
-## How It Divides Work with the COM Backend
-| | COM (visio_lib.py) | XML backend |
-|---|---|---|
-| Runtime environment | Windows + desktop Visio | Any platform, only Python 3.8+ and Pillow needed |
-| Speed and determinism | Slower, affected by Visio version | Seconds, same input gives same output, diffable |
-| Word preview | Vector EMF | High-DPI PNG (automatically regenerated after double-click editing in Visio) |
-| Formula cached values | Recalculated by Visio on the spot | Computed and written by the script itself |
-| Best for | Needing EMF, or making local edits to an existing diagram | Batch generation, whole-page redraws, CI, AI agent sandboxes |
+## One authoring route, Visio as an optional finishing step
+Since 2026-12 the XML backend is the **only** drawing DSL for new figures. Visio (COM) is no longer used to draw; on a Windows machine with Visio it is an optional finishing step via `visio_finish.py`:
 
-The two can be combined: generate with the XML backend, then use `visio_finish.py` on a Windows machine with Visio for verification and finishing (recalculation, EMF export, save-as from Visio). If that step fails, delivery is unaffected.
+| Step | Tool | Platform |
+|---|---|---|
+| Draw | `vlib.Fig` → `build_vsdx.py` / `build_docx.py` (editable vsdx + PNG, text-overflow self-check) | Any |
+| Verify (optional) | `visio_finish.py --verify-only`: cached values, gluing, drag test | Windows + Visio |
+| Finish (optional) | `visio_finish.py`: recalculate, export vector EMF, save from Visio, write back | Windows + Visio |
+| Embed | `build_docx.py` (any platform), or `word_insert.py` / `replace_ole.py` with the EMF (Windows + Word) | — |
+
+If the finishing step fails, delivery is unaffected: the PNG preview stays. The old COM drawing DSL (`VDraw` in `visio_lib.py`) is **deprecated**: it still works for existing scripts and emits a `DeprecationWarning`, but gets no new features. Keeping two DSLs in sync is how they drift apart.
+
+| | Old COM DSL (`VDraw`, deprecated) | XML backend |
+|---|---|---|
+| Runtime environment | Windows + desktop Visio | Any platform, only Python 3.9+ and Pillow needed |
+| Speed and determinism | Slower, affected by Visio version | Seconds, same input gives same output, diffable |
+| Word preview | Vector EMF | High-DPI PNG; vector EMF after `visio_finish.py` |
+| Formula cached values | Recalculated by Visio on the spot | Computed by the script; `visio_finish.py` recalculates |
 
 ## Usage
 ```bash
@@ -34,7 +42,25 @@ python -m unittest discover -s tests -v
 # 4. Optional: Windows + Visio verification and finishing (requires pywin32)
 python scripts/xml_backend/visio_finish.py out.docx --verify-only --report r.json
 python scripts/xml_backend/visio_finish.py out.docx final.docx
+#    Standalone figures from build_vsdx.py: writes out/<name>.emf next to each vsdx
+python scripts/xml_backend/visio_finish.py out/
+python scripts/word_insert.py 方案.docx --placeholder "{{FIG:demo-1}}" --image out/figdemo-1.emf
 ```
+
+## Migrating from VDraw
+| `VDraw` (deprecated) | XML backend (`Fig`) |
+|---|---|
+| `VDraw(w, h, theme=...)` | `Fig(W, H, theme=...)`; return it from a function listed in `FIGS` |
+| `rect()` / `box(title, body)` / `step_box(title, body)` | `f.box(id, x, y, w, h, "title\nbody", style)`; styles `node` `key` `dark` `ext` `ok` `warn` `soft` |
+| `text()` | `f.text(x, y, w, h, text, style)` |
+| `lane(...)` | `f.container(id, x, y, w, h, title, dashed=True)` |
+| `connect(a, cp, b, cp, via=[...])` | `f.conn(a, side, b, side, fa=, fb=, via=[...], label=...)`; sides `t` `b` `l` `r` |
+| `line()` / `poly()` / `h_arrow()` / `v_arrow()` | `f.line([(x1, y1), (x2, y2), ...], arrow='end')` |
+| `legend()` | `f.legend(x, y, [(label, dashed, color), ...])` |
+| `check()` | `f.check()` (text overflow) + `f.glue_report()`; build scripts run `check()` for you |
+| `export_all("out/Fig N1")` | `build_vsdx.py figspecs.py out/`, then `visio_finish.py out/` for EMF |
+| `oval()`, `reroute()`, `merge_texts()` | No equivalent yet; ellipses, diamonds and cylinders are planned XML-backend shapes |
+
 
 ## Themes
 A theme changes only colors, never semantic roles, layout, font sizes, or connector rules; themes are defined in `XML_PALETTES` in `scripts/theme.py`, sharing a registry (`THEMES` in `theme.py`) with the COM themes, so the same name means the same thing on both routes. The default is `tech-cn`; omitting the theme leaves the appearance unchanged.
