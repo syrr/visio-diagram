@@ -44,20 +44,32 @@ FORBIDDEN = [
 #   正确写法是 label_at / label_gap / label_side 沿线相对定位。
 FORBIDDEN_IN = {
     "SKILL.md": ["label_pos=("],
+    "SKILL.zh-CN.md": ["label_pos=("],
 }
 
-# 指定文件必须包含的关键词
+# 指定文件必须包含的关键词。
+# ★ 2026-11 文档英文化后，`*.md` 是英文主文档、`*.zh-CN.md` 是中文版：
+#   两者各配各语言的关键词，否则中文关键词在英文主文档上要么误报、要么形同虚设。
 REQUIRED = {
-    "references/pitfalls.md": ["ObjType", "ConFixedCode", "回读", "legend", "label_at"],
+    "references/pitfalls.md": ["ObjType", "ConFixedCode", "read back", "legend", "label_at"],
+    "references/pitfalls.zh-CN.md": ["ObjType", "ConFixedCode", "回读", "legend", "label_at"],
     "SKILL.md": ["ObjType", "legend", "label_at"],
+    "SKILL.zh-CN.md": ["ObjType", "legend", "label_at"],
     "scripts/visio_lib.py": ["ObjType", "ConFixedCode", "label_at"],
 }
 
-# 成对约束：文件里出现 A 就必须出现 B
+# 成对约束：文件里出现 A 就必须出现 B（中英各一条）
 COUPLED = [
     (["矩形外框"], ["ObjType"], "提到「矩形外框」就必须同时说明真因是 ObjType"),
+    (["rectangular outline"], ["ObjType"], "mentioning the 'rectangular outline' requires naming ObjType as the root cause"),
     (["老远"], ["label_at"], "提到「标签离线远」就必须同时给出 label_at 沿线定位的修法"),
+    (["far from the line"], ["label_at"], "mentioning labels 'far from the line' requires the label_at fix"),
 ]
+
+# 中英文档成对存在：有英文主文档就必须有中文版，反之亦然（防只改一边、另一边被删）
+PAIRED_DOCS = ["SKILL.md", "README.md"] + [
+    "references/%s.md" % n for n in
+    ("cells-reference", "cross-platform", "docx-embed", "pitfalls", "visio-style-rules")]
 
 TEXT_EXT = (".md", ".py")
 SELF = "scripts/doc_consistency.py"              # 本脚本自带规则字串，跳过扫描
@@ -117,6 +129,13 @@ def main():
         for need, then, why in COUPLED:
             if all(k in txt for k in need) and not all(k in txt for k in then):
                 problems.append("[成对约束] %s：%s" % (rel, why))
+
+    # 4) 中英文档成对
+    for en in PAIRED_DOCS:
+        zh = en[:-3] + ".zh-CN.md"
+        for a, b in ((en, zh), (zh, en)):
+            if a in texts and b not in texts:
+                problems.append("[缺译本] 有 %s 却没有 %s" % (a, b))
 
     if problems:
         print("❌ 文档-代码一致性检查未通过（%d 项）：" % len(problems))
