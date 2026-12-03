@@ -1,0 +1,99 @@
+"""不依赖 Visio 的公共模块回归测试：EMF 头读写、主题注册、主题优先级。
+
+运行：python -m unittest discover -s tests -v
+"""
+import os, struct, sys, tempfile, unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'scripts'))
+sys.path.insert(0, os.path.join(ROOT, 'scripts', 'xml_backend'))
+
+from PIL import Image  # noqa: E402
+
+import replace_ole  # noqa: E402
+import theme  # noqa: E402
+import visio_lib  # noqa: E402  （缺 pywin32 时也能 import，只是不能建 VDraw）
+import vlib  # noqa: E402
+
+
+def make_emf(path, frame_mm=(150.0, 100.0), bounds_px=(567, 378), device=(1920, 1080),
+             mm=(508, 286), off_desc=108):
+    """写一个只有 EMR_HEADER 的最小 EMF（布局见 MS-EMF 2.3.4.2）。"""
+    h = bytearray(108)
+    struct.pack_into('<II', h, 0, 1, 108)                       # Type=EMR_HEADER, Size
+    struct.pack_into('<iiii', h, 8, 0, 0, *bounds_px)           # rclBounds（像素）
+    struct.pack_into('<iiii', h, 24, 0, 0, int(frame_mm[0] * 100), int(frame_mm[1] * 100))
+    h[40:44] = b' EMF'
+    struct.pack_into('<IIIHHII', h, 44, 0x10000, 108, 1, 1, 0, 0, off_desc)
+    struct.pack_into('<ii', h, 72, *device)                     # szlDevice
+    struct.pack_into('<ii', h, 80, *mm)                         # szlMillimeters
+    with open(path, 'wb') as fh:
+        fh.write(h)
+
+
+class TestEmf(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.emf = os.path.join(self.d, 'a.emf')
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def test_emf_aspect_reads_rclframe(self):
+        # 旧实现从签名 +24 读，会得到 szlDevice 的 16:9（或被 offDescription 带偏）
+        make_emf(self.emf, frame_mm=(150, 100))
+        self.assertAlmostEqual(replace_ole.emf_aspect(self.emf), 1.5, places=6)
+
+    def test_emf_aspect_rejects_non_emf(self):
+        with open(self.emf, 'wb') as fh:
+            fh.write(b'\x00' * 120)
+        with self.assertRaises(SystemExit):
+            replace_ole.emf_aspect(self.emf)
+
+    def test_fix_emf_size_scales_png_dpi(self):
+        # Visio 栅格导出分辨率设成 192 DPI 时，PNG 像素是 96 DPI 的 2 倍，应折回
+        make_emf(self.emf, bounds_px=(500, 300))
+        png = os.path.join(self.d, 'a.png')
+        Image.new('RGB', (1200, 800), 'white').save(png, dpi=(192, 192))
+        visio_lib._fix_emf_size(self.emf, png=png)
+        with open(self.emf, 'rb') as fh:
+            buf = fh.read()
+        self.assertEqual(struct.unpack_from('<iiii', buf, 8), (0, 0, 600, 400))
+        self.assertEqual(struct.unpack_from('<ii', buf, 72), (600, 400))
+        fw = struct.unpack_from('<iiii', buf, 24)[2] / 100.0
+        self.assertAlmostEqual(fw, 600 / (96 / 25.4), delta=0.05)
+        # 修正后用 replace_ole 读到的比例应与内容一致
+        self.assertAlmostEqual(replace_ole.emf_aspect(self.emf), 1.5, places=2)
+
+
+class TestTheme(unittest.TestCase):
+    def test_com_themes_share_fields(self):
+        theme._check_theme_fields()          # 不抛即通过
+        for name in ('green_fill', 'cream_fill'):
+            for t in theme.THEMES.values():
+                self.assertTrue(t.c(name, '').startswith('RGB('), (t.name, name))
+
+    def test_cli_theme_beats_env(self):
+        old = os.environ.get('VISIO_THEME')
+        self.addCleanup(lambda: os.environ.pop('VISIO_THEME', None) if old is None
+                        else os.environ.__setitem__('VISIO_THEME', old))
+        self.addCleanup(vlib.set_default_theme, None)
+        os.environ['VISIO_THEME'] = 'mono'
+        vlib.set_default_theme(None)
+        self.assertEqual(vlib.get_default_theme(), 'mono')      # 只有环境变量
+        vlib.set_default_theme('tech-cn')
+        self.assertEqual(vlib.get_default_theme(), 'tech-cn')   # --theme 优先
+        os.environ.pop('VISIO_THEME')
+        vlib.set_default_theme(None)
+        self.assertEqual(vlib.get_default_theme(), 'tech-cn')   # 默认
+
+    def test_container_without_id(self):
+        f = vlib.Fig(100, 60)
+        f.container(None, 0, 0, 40, 30, 'A')
+        f.container(None, 50, 0, 40, 30, 'B')
+        self.assertNotIn(None, f.boxes)
+
+
+if __name__ == '__main__':
+    unittest.main()

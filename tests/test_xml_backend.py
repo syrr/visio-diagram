@@ -219,7 +219,7 @@ class TestThemes(unittest.TestCase):
 
     def test_set_default_theme_and_cli(self):
         vlib.set_default_theme('mono')
-        self.addCleanup(vlib.set_default_theme, 'tech-cn')
+        self.addCleanup(vlib.set_default_theme, None)
         self.assertEqual(Fig(50, 20).theme, 'mono')
         # 显式 theme= 不受默认影响
         self.assertEqual(Fig(50, 20, theme='mono').theme, 'mono')
@@ -334,12 +334,34 @@ class TestPipeline(unittest.TestCase):
         r = subprocess.run([sys.executable, os.path.join(XB, 'inspect_visio_docx.py'), out], capture_output=True, text=True, encoding='utf-8', env=env, check=True)
         self.assertIn('问题：无', r.stdout)
 
+    def test_preview_shared_with_header_kept(self):
+        # 页眉也引用同一张旧预览图时，不能把它删掉（旧实现只看 document.xml.rels）
+        src0 = os.path.join(self.d, 'src0.docx')
+        make_docx(src0, self.blank_bytes)
+        src = os.path.join(self.d, 'src.docx')
+        hrels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                 '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                 '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.emf"/>'
+                 '</Relationships>')
+        with zipfile.ZipFile(src0) as zi, zipfile.ZipFile(src, 'w', zipfile.ZIP_DEFLATED) as zo:
+            for n in zi.namelist():
+                zo.writestr(n, zi.read(n))
+            zo.writestr('word/_rels/header1.xml.rels', hrels)
+        tpl, out = os.path.join(self.d, 'tpl'), os.path.join(self.d, 'out.docx')
+        import build_docx, extract_vsdx
+        with contextlib.redirect_stdout(io.StringIO()):
+            extract_vsdx.main(src, tpl)
+            build_docx.build(src, EXAMPLE, tpl, out)
+        with zipfile.ZipFile(out) as z:
+            self.assertIn('word/media/image1.emf', z.namelist())
+            self.assertIn('word/media/figdemo-1.png', z.namelist())
+
     def test_build_docx_theme_kwarg(self):
         src = os.path.join(self.d, 'src.docx')
         make_docx(src, self.blank_bytes)
         tpl, out = os.path.join(self.d, 'tpl'), os.path.join(self.d, 'out-mono.docx')
         import build_docx, extract_vsdx, vlib as _vlib
-        self.addCleanup(_vlib.set_default_theme, 'tech-cn')
+        self.addCleanup(_vlib.set_default_theme, None)
         with contextlib.redirect_stdout(io.StringIO()):
             extract_vsdx.main(src, tpl)
             build_docx.build(src, EXAMPLE, tpl, out, theme='mono')
