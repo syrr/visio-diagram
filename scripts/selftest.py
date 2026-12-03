@@ -50,6 +50,8 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 from visio_lib import VDraw, LBL_GAP, _fix_emf_size   # noqa: E402
+import warnings  # noqa: E402
+warnings.filterwarnings("ignore", category=DeprecationWarning, message="VDraw")   # 自测仍覆盖旧 DSL
 NS = "{http://schemas.microsoft.com/office/visio/2012/main}"
 
 
