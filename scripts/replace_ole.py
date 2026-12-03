@@ -25,13 +25,19 @@ STYLE_RE = re.compile(r'(style="width:)([\d.]+)(pt;height:)([\d.]+)(pt)')
 
 
 def emf_aspect(path):
-    """从 EMF 头 rclFrame（单位 0.01 mm）取宽高比 —— 唯一可信的图幅比例。"""
-    data = open(path, "rb").read()
-    i = data.find(b" EMF")
-    if i < 0:
+    """从 EMF 头 rclFrame（单位 0.01 mm）取宽高比 —— 唯一可信的图幅比例。
+
+    EMR_HEADER 布局（MS-EMF 2.3.4.2）：Type@0 Size@4 rclBounds@8 rclFrame@24
+    dSignature(" EMF")@40 …… szlDevice@72 szlMillimeters@80。rclFrame 按**绝对偏移 24**
+    读、有符号（RECTL 是 int32）。旧实现从签名位置 +24 读，实际读到的是偏移 64–79
+    （offDescription / nPalEntries / szlDevice），返回的是参考设备的屏幕比例。
+    """
+    import struct
+    with open(path, "rb") as fh:
+        data = fh.read(88)
+    if len(data) < 88 or struct.unpack_from("<I", data, 0)[0] != 1 or data[40:44] != b" EMF":
         raise SystemExit("不是 EMF：%s" % path)
-    l, t, r, b = (int.from_bytes(data[i + 24 + 4 * k:i + 28 + 4 * k], "little")
-                  for k in range(4))
+    l, t, r, b = struct.unpack_from("<iiii", data, 24)
     if r - l <= 0 or b - t <= 0:
         raise SystemExit("EMF 图幅为空（rclFrame）：%s" % path)
     return (r - l) / float(b - t)
