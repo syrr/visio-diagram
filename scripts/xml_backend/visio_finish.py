@@ -16,6 +16,12 @@
   8. 回写 docx：嵌入 vsdx 换成 Visio 存的版本，PNG 预览换成 EMF，补 emf 内容类型。
 --verify-only：只做 1~4，不改任何文件，只出报告。
 
+独立 vsdx 模式（build_vsdx.py 的产物 → 矢量 EMF，供 word_insert.py 路线 A 使用）：
+  python visio_finish.py out/figA.vsdx [输出目录]          # 单个文件
+  python visio_finish.py out/ [输出目录]                    # 目录下全部 *.vsdx
+  同样做 1~7；在输出目录（默认与输入同目录）写 <名>.emf，并用 Visio 另存的版本覆盖
+  <名>.vsdx（--keep-xml-vsdx 时不覆盖）。EMF 比例不符时不写 EMF，继续用 PNG。
+
 依赖：Windows、桌面版 Visio、pip install pywin32。docx 回写部分只用标准库。
 """
 import argparse, math, json, os, re, shutil, sys, tempfile, zipfile
@@ -201,6 +207,48 @@ def check_drawing(app, path, exp, move_mm, verify_only, out_vsdx, out_emf):
         doc.Close()
 
 
+def standalone_jobs(src, out=None):
+    """独立 vsdx 模式的作业表 [(输入 vsdx, 输出 vsdx, 输出 emf), ...]；src 不是 vsdx/目录时返回 None。"""
+    if os.path.isdir(src):
+        files = sorted(os.path.join(src, n) for n in os.listdir(src) if n.lower().endswith('.vsdx'))
+        outdir = out or src
+    elif src.lower().endswith('.vsdx'):
+        files = [src]
+        outdir = out or os.path.dirname(os.path.abspath(src))
+    else:
+        return None
+    jobs = []
+    for f in files:
+        base = os.path.splitext(os.path.basename(f))[0]
+        jobs.append((f, os.path.join(outdir, base + '.vsdx'), os.path.join(outdir, base + '.emf')))
+    return jobs
+
+
+def run_standalone(app, jobs, a, work):
+    report = {}
+    for i, (src, dst_v, dst_e) in enumerate(jobs, 1):
+        name = os.path.basename(src)
+        tmp_v = None if (a.verify_only or a.keep_xml_vsdx) else os.path.join(work, 'out_' + name)
+        tmp_e = None if (a.verify_only or a.no_emf) else os.path.join(work, name[:-5] + '.emf')
+        try:
+            r = check_drawing(app, os.path.abspath(src), xml_expect(src), a.move_mm, a.verify_only, tmp_v, tmp_e)
+        except Exception as ex:
+            r = {'issues': [f'Visio 处理失败：{ex}'], 'failed': True}
+            tmp_v = tmp_e = None
+        report[name] = r
+        if tmp_v or tmp_e:
+            os.makedirs(os.path.dirname(os.path.abspath(dst_e)), exist_ok=True)
+        if tmp_e and os.path.exists(tmp_e):
+            shutil.copyfile(tmp_e, dst_e)
+        if tmp_v and os.path.exists(tmp_v):
+            shutil.copyfile(tmp_v, dst_v)          # 输入已关闭，覆盖同名文件安全
+        print(f'#{i:<3}{name:<36} 连线 {r.get("connectors", "-")}  问题 {len(r["issues"])}'
+              + (f'  → {os.path.basename(dst_e)}' if tmp_e and os.path.exists(tmp_e) else ''))
+        for x in r['issues']:
+            print('     ', x)
+    return report
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('src'); ap.add_argument('out', nargs='?')
@@ -208,7 +256,10 @@ def main():
     ap.add_argument('--no-emf', action='store_true'); ap.add_argument('--keep-xml-vsdx', action='store_true')
     ap.add_argument('--move-mm', type=float, default=10.0)
     a = ap.parse_args()
-    if not a.verify_only and not a.out:
+    jobs = standalone_jobs(a.src, a.out)
+    if jobs is not None and not jobs:
+        sys.exit(f'{a.src} 下没有 .vsdx 文件')
+    if jobs is None and not a.verify_only and not a.out:
         sys.exit('需要输出路径，或加 --verify-only')
     import pythoncom, win32com.client
     pythoncom.CoInitialize()
@@ -217,31 +268,34 @@ def main():
     app.AlertResponse = 1
     report, rep_vsdx, rep_prev = {}, {}, {}
     try:
-        embeds = list_embeds(a.src)
-        with zipfile.ZipFile(a.src) as z:
-            for i, (emb, prev) in enumerate(embeds, 1):
-                name = os.path.basename(emb)
-                src = os.path.join(work, name)
-                with open(src, 'wb') as fh:
-                    fh.write(z.read(emb))
-                out_v = None if (a.verify_only or a.keep_xml_vsdx) else os.path.join(work, 'out_' + name)
-                out_e = None if (a.verify_only or a.no_emf) else os.path.join(work, name[:-5] + '.emf')
-                try:
-                    r = check_drawing(app, src, xml_expect(src), a.move_mm, a.verify_only, out_v, out_e)
-                except Exception as ex:                       # 单图失败不影响其他图
-                    r = {'issues': [f'Visio 处理失败：{ex}'], 'failed': True}
-                    out_v = out_e = None
-                report[name] = r
-                if out_v and os.path.exists(out_v):
-                    rep_vsdx[emb] = out_v
-                if out_e and os.path.exists(out_e):
-                    rep_prev[prev] = out_e
-                print(f'#{i:<3}{name:<36} 连线 {r.get("connectors", "-")}  问题 {len(r["issues"])}')
-                for s in r['issues']:
-                    print('     ', s)
-        if not a.verify_only:
-            rewrite_docx(a.src, a.out, rep_vsdx, rep_prev)
-            print('written', a.out, f'（vsdx 替换 {len(rep_vsdx)}，EMF 预览 {len(rep_prev)}）')
+        if jobs is not None:
+            report = run_standalone(app, jobs, a, work)
+        else:
+            embeds = list_embeds(a.src)
+            with zipfile.ZipFile(a.src) as z:
+                for i, (emb, prev) in enumerate(embeds, 1):
+                    name = os.path.basename(emb)
+                    src = os.path.join(work, name)
+                    with open(src, 'wb') as fh:
+                        fh.write(z.read(emb))
+                    out_v = None if (a.verify_only or a.keep_xml_vsdx) else os.path.join(work, 'out_' + name)
+                    out_e = None if (a.verify_only or a.no_emf) else os.path.join(work, name[:-5] + '.emf')
+                    try:
+                        r = check_drawing(app, src, xml_expect(src), a.move_mm, a.verify_only, out_v, out_e)
+                    except Exception as ex:                       # 单图失败不影响其他图
+                        r = {'issues': [f'Visio 处理失败：{ex}'], 'failed': True}
+                        out_v = out_e = None
+                    report[name] = r
+                    if out_v and os.path.exists(out_v):
+                        rep_vsdx[emb] = out_v
+                    if out_e and os.path.exists(out_e):
+                        rep_prev[prev] = out_e
+                    print(f'#{i:<3}{name:<36} 连线 {r.get("connectors", "-")}  问题 {len(r["issues"])}')
+                    for s in r['issues']:
+                        print('     ', s)
+            if not a.verify_only:
+                rewrite_docx(a.src, a.out, rep_vsdx, rep_prev)
+                print('written', a.out, f'（vsdx 替换 {len(rep_vsdx)}，EMF 预览 {len(rep_prev)}）')
     finally:
         try:
             app.Quit()
