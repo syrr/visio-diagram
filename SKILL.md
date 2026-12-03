@@ -1,7 +1,7 @@
 ---
 name: visio-diagram
 version: "1.0.1-beta"
-description: Generate natively editable Visio diagrams cross-platform and embed them in Word documents. Without Visio (Linux/macOS/CI/sandbox), use the XML backend to produce editable .vsdx + PNG previews and write them back into docx; on Windows with Visio installed, use the COM route to produce vector .emf. Use when the user asks for architecture diagrams, flowcharts, swimlane diagrams, module relationship diagrams, or data flow diagrams, or asks to embed a diagram in a docx, or mentions Visio, vsdx, technical proposal diagrams, or overall design document illustrations. Suitable for engineering technical documentation diagrams, including CJK, with built-in text-overflow self-check and docx layout verification.
+description: Generate natively editable Visio diagrams cross-platform and embed them in Word documents. Without Visio (Linux/macOS/CI/sandbox), use the XML backend to produce editable .vsdx + PNG previews and write them back into docx; on Windows with Visio installed, optionally finish through Visio (visio_finish.py) to get vector .emf. Use when the user asks for architecture diagrams, flowcharts, swimlane diagrams, module relationship diagrams, or data flow diagrams, or asks to embed a diagram in a docx, or mentions Visio, vsdx, technical proposal diagrams, or overall design document illustrations. Suitable for engineering technical documentation diagrams, including CJK, with built-in text-overflow self-check and docx layout verification.
 agent_created: true
 ---
 
@@ -9,16 +9,17 @@ agent_created: true
 
 # Visio Diagrams and Document Embedding
 
-## Two routes (pick the right one before you start)
+## One drawing route, Visio as optional finishing
 
-| Scenario | Which route | Entry point |
+| Step | Tool | Platform |
 |---|---|---|
-| No Visio (Linux / macOS / CI / agent sandbox) | **XML backend**: pure Python, generates editable vsdx + PNG preview, can write back into docx | `scripts/xml_backend/`, see `references/cross-platform.md` |
-| Windows + desktop Visio, need vector EMF or live Visio rendering | **COM route**: drives the local Visio, produces `.vsdx` + vector `.emf` + `.png` | `scripts/visio_lib.py` (the rest of this document) |
-| Windows + Visio, want to verify XML backend output | Combined: XML backend generates → `visio_finish.py` verifies/finishes (recalculate, export EMF) | `scripts/xml_backend/visio_finish.py` |
+| **Draw** (always) | **XML backend**: `Fig` in `scripts/xml_backend/vlib.py` → editable vsdx + PNG preview, text-overflow self-check, can write back into docx | Any (Linux / macOS / Windows / CI / agent sandbox) |
+| Verify / finish (optional) | `scripts/xml_backend/visio_finish.py`: recalculate, drag test, export vector `.emf` (for a docx or a folder of vsdx) | Windows + desktop Visio |
+| Embed | `build_docx.py`, or `word_insert.py` / `replace_ole.py` with the EMF | Any / Windows + Word |
 
-★ Rule of thumb: **does this machine have VISIO.EXE?** If not, take the XML backend (don't try to install COM dependencies); only take COM when Visio is present and you need EMF.
-The XML backend's output is likewise natively editable Visio objects (connection points, glue formulas, and connector-carried text all present); the only difference is that the preview is PNG rather than vector EMF.
+★ Rule of thumb: **always draw with the XML backend.** If this machine has VISIO.EXE and the document needs vector EMF, run `visio_finish.py` on the result; if that step fails, the PNG preview still ships.
+The XML backend's output is natively editable Visio objects (connection points, glue formulas, and connector-carried text all present).
+The old COM drawing DSL (`VDraw` in `scripts/visio_lib.py`) is **deprecated**: it still runs for existing scripts and emits a `DeprecationWarning`, but gets no new features. To port a script, see "Migrating from VDraw" in `references/cross-platform.md`.
 
 ### XML backend quick start (cross-platform, 30 seconds)
 
@@ -26,6 +27,8 @@ The XML backend's output is likewise natively editable Visio objects (connection
 pip install pillow
 # 1) Standalone vsdx + PNG preview (write FIGS following assets/example_xml_flowchart.py)
 python scripts/xml_backend/build_vsdx.py assets/example_xml_flowchart.py out/
+#    Optional, Windows + Visio: vector EMF next to each vsdx
+python scripts/xml_backend/visio_finish.py out/
 # 2) Redraw Visio diagrams already embedded in a docx (the original is read-only; no Word/Visio needed)
 python scripts/xml_backend/inspect_visio_docx.py 方案.docx              # diagnose current state
 python scripts/xml_backend/extract_vsdx.py 方案.docx work/templates     # extract per-diagram templates
@@ -35,9 +38,9 @@ python scripts/xml_backend/inspect_visio_docx.py out.docx               # re-che
 python -m unittest discover -s tests -v
 ```
 
-Fonts default by operating system (Windows=Arial+Microsoft YaHei / macOS=Helvetica Neue+PingFang / Linux=fontconfig detection); the `VISIO_FONT_LATIN/CJK` and `VISIO_FONT_*_FILE` environment variables can override them. XML backend themes (default `tech-cn`; leave it unset to keep it): a single diagram with `Fig(W, H, theme="mono")`, a whole batch with `build_vsdx.py / build_docx.py --theme mono`. `mono` is also available (black-and-white print); use one theme per document — a theme only changes colors, never meaning. See **`references/cross-platform.md`** for the full description and known limitations. Everything below is COM-route-only content.
+Fonts default by operating system (Windows=Arial+Microsoft YaHei / macOS=Helvetica Neue+PingFang / Linux=fontconfig detection); the `VISIO_FONT_LATIN/CJK` and `VISIO_FONT_*_FILE` environment variables can override them. XML backend themes (default `tech-cn`; leave it unset to keep it): a single diagram with `Fig(W, H, theme="mono")`, a whole batch with `build_vsdx.py / build_docx.py --theme mono`. `mono` is also available (black-and-white print); use one theme per document — a theme only changes colors, never meaning. See **`references/cross-platform.md`** for the full description and known limitations. Sections marked "COM route" below describe the deprecated `VDraw` DSL and are kept for existing scripts; canvas sizing (step 1), Word embedding (step 4), the pre-delivery check (step 5) and the style rules apply to every figure.
 
-Both routes are for engineering document diagrams that need **precisely controlled layout**. They are not for quick throwaway sketches (inline SVG is faster for that).
+This skill is for engineering document diagrams that need **precisely controlled layout**. They are not for quick throwaway sketches (inline SVG is faster for that).
 
 ## When to use
 
@@ -55,7 +58,7 @@ Not applicable:
 
 ---
 
-## Prerequisites (COM route — do this before every job)
+## Prerequisites (COM route: legacy `VDraw` scripts and `visio_finish.py`)
 
 ```bash
 # 1) Is Visio installed?
@@ -91,7 +94,7 @@ uv venv --python 3.12 .venv-vision && .venv-vision/Scripts/pip install pywin32 p
 
 ---
 
-## Workflow (COM route)
+## Workflow (COM route, deprecated `VDraw` DSL)
 
 ### Step 1: Fix the canvas size
 
@@ -340,7 +343,7 @@ Pass criteria: widest table ≤ body column width; bold inside tables = 0; bold 
 
 | File | Purpose |
 |---|---|
-| `visio_lib.py` | Drawing engine: the `VDraw` class (supports `with`, auto-close on exit) + `text_extent_mm()` font metrics + `check_env()` environment prerequisite check |
+| `visio_lib.py` | Legacy COM drawing engine (**`VDraw` deprecated**, use the XML backend): the `VDraw` class (supports `with`, auto-close on exit) + `text_extent_mm()` font metrics + `check_env()` environment prerequisite check |
 | `xml_backend/` | **Cross-platform XML backend**: `vlib.py` drawing DSL → editable vsdx + PNG; `build_vsdx.py` / `build_docx.py` / `extract_vsdx.py` / `inspect_visio_docx.py` / `visio_finish.py` (Windows verification/finish). See `references/cross-platform.md` |
 | `font_support.py` | Cross-platform default fonts (Windows=Arial+Microsoft YaHei / macOS=Helvetica Neue+PingFang / Linux=fontconfig), shared by both routes; `VISIO_FONT_*` environment variables override |
 | `theme.py` | Three color themes + font file mapping |
@@ -366,7 +369,7 @@ Pass criteria: widest table ≤ body column width; bold inside tables = 0; bold 
 
 | File | Contents |
 |---|---|
-| `example_flowchart.py` | Minimal runnable example (~60 lines drawing a flowchart with a loop and a legend); copy it and change the content |
+| `example_flowchart.py` | Legacy `VDraw` example (deprecated; for reference when porting old scripts) |
 | `example_xml_flowchart.py` | Minimal XML backend example (cross-platform, no Visio needed); copy it and write FIGS |
 
 ---
