@@ -95,5 +95,46 @@ class TestTheme(unittest.TestCase):
         self.assertNotIn(None, f.boxes)
 
 
+class TestXmlFirst(unittest.TestCase):
+    def test_fig_check_overflow(self):
+        f = vlib.Fig(80, 40)
+        f.box('wide', 0, 0, 20, 8, '这是一段明显超出框宽的中文说明')
+        f.box('tall', 30, 0, 20, 8, '一\n二\n三\n四')
+        f.box('ok', 0, 20, 40, 10, '读取配置')
+        issues = f.check(verbose=False)
+        self.assertEqual(len(issues), 2, issues)
+        self.assertTrue(any("'wide'" in x for x in issues))
+        self.assertTrue(any("'tall'" in x for x in issues))
+
+    def test_example_has_no_overflow(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            'ex', os.path.join(ROOT, 'assets', 'example_xml_flowchart.py'))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        for _name, _suf, fn in m.FIGS:
+            self.assertEqual(fn().check(verbose=False), [])
+
+    def test_visio_finish_standalone_jobs(self):
+        import visio_finish
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__('shutil').rmtree, d, True)
+        for n in ('figA.vsdx', 'figB.VSDX', 'note.txt'):
+            open(os.path.join(d, n), 'wb').close()
+        jobs = visio_finish.standalone_jobs(d)
+        self.assertEqual([os.path.basename(j[0]) for j in jobs], ['figA.vsdx', 'figB.VSDX'])
+        self.assertEqual(jobs[0][2], os.path.join(d, 'figA.emf'))
+        one = visio_finish.standalone_jobs(os.path.join(d, 'figA.vsdx'), '/tmp/out')
+        self.assertEqual(one, [(os.path.join(d, 'figA.vsdx'), '/tmp/out/figA.vsdx', '/tmp/out/figA.emf')])
+        self.assertIsNone(visio_finish.standalone_jobs('x.docx'))
+
+    def test_vdraw_is_deprecated(self):
+        if visio_lib.win32 is not None:
+            self.skipTest('需要无 pywin32 环境，避免真的启动 Visio')
+        with self.assertWarns(DeprecationWarning):
+            with self.assertRaises(RuntimeError):
+                visio_lib.VDraw(10, 10)
+
+
 if __name__ == '__main__':
     unittest.main()
