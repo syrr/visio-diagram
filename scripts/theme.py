@@ -105,11 +105,29 @@ MONO = Theme(
     white="RGB(255,255,255)",
     accent="RGB(0,0,0)",
     accent_fill="RGB(221,221,221)",
+    green_fill="RGB(235,235,235)",  # 与 tech-cn 字段对齐（黑白印刷用浅灰代替淡绿）
+    cream_fill="RGB(245,245,245)",  # 与 tech-cn 字段对齐（黑白印刷用更浅灰代替米黄）
     lane="RGB(250,250,250)",
     muted_fill="RGB(230,230,230)",
 )
 
 THEMES = {t.name: t for t in (TECH_CN, MONO)}
+
+
+def _check_theme_fields():
+    """所有 COM 主题必须字段一致：缺字段时 t.c(key, key) 会回落成字面量写进公式，
+    Visio 拒绝后图形静默变成默认色。注册新主题时这里会立刻报错。"""
+    ref = None
+    for t in THEMES.values():
+        keys = set(k for k in vars(t) if k not in ("name", "font", "latin_font"))
+        if ref is None:
+            ref_name, ref = t.name, keys
+        elif keys != ref:
+            raise ValueError("主题 %r 与 %r 字段不一致：缺 %s / 多 %s" % (
+                t.name, ref_name, sorted(ref - keys), sorted(keys - ref)))
+
+
+_check_theme_fields()
 
 
 # ---------------------------------------------------------------- XML 后端色板
