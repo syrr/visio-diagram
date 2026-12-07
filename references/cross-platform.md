@@ -47,6 +47,18 @@ python scripts/xml_backend/visio_finish.py out/
 python scripts/word_insert.py 方案.docx --placeholder "{{FIG:demo-1}}" --image out/figdemo-1.emf
 ```
 
+## Targeted figure replacement
+
+Use this route when editing selected figures in an existing Word document and keeping their display frames and preview formats. It replaces selected **embedded drawings**, not selected shapes inside a VSDX. Do not run the batch Word write-back or save the delivery copy in Word for this route.
+
+1. **Map targets from the current document.** Locate each caption and its object; resolve that object's OLE and preview relationship IDs to the actual package parts. Don't infer paths from figure numbers, numeric suffixes, or an old mapping. Check for both a reused relationship ID in its source XML and other package relationships pointing to the same part. If either part is shared, stop and use a relationship-aware replacement that isolates this object.
+2. **Keep the frame.** Generate an editable VSDX and a matching preview in the original format and aspect ratio. Keep the original part names. An existing EMF target needs real EMF bytes, not a renamed PNG. If the frame or format must change, use the batch or relationship-aware route and verify pagination again. For an aligned pair of boxes, `f.conn(..., via=[])` draws one glued segment; endpoints must already share an x or y coordinate.
+3. **Write a new copy.** Replace only the mapped embedding/preview pairs; copy all other ZIP member payloads unchanged, including document XML, relationships, content types, headers, footers, the TOC, and other figures. In Python, use `writestr(copy(info), payload)` when reusing entry metadata: `writestr` mutates its `ZipInfo`, which can break later CRC checks on the source archive.
+4. **Verify three things independently.**
+   - **Package:** Compare original and output ZIP member names and *uncompressed* bytes. The only differences allowed are the approved pairs; confirm every pair contains the intended new files. Check CRCs and validate OOXML relationships. If a validator reports an orphaned relationship, compare against the source to distinguish a pre-existing issue from a regression.
+   - **Word:** Open read-only and inspect the target figures at their actual display size. Check that captions and page breaks stayed in place; when available, compare page count, figure pages, and body text from both Word-rendered PDFs. The standalone preview does not verify Word's display.
+   - **Visio:** Check the shape text and endpoint glue; when desktop Visio is available, run `visio_finish.py out.docx --verify-only --report report.json` and inspect the report for glue and drag issues. Without Visio, state that drag behavior was not tested; passing a preview or XML check is not a substitute.
+
 ## Migrating from VDraw
 | `VDraw` (deprecated) | XML backend (`Fig`) |
 |---|---|

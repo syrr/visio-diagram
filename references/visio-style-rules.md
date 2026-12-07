@@ -28,7 +28,7 @@ How to use: read §1–3 first to settle the workflow; follow the visual rules i
 4. **Issue a diagnostic report**: first give the user "global issues + per-figure issues + recommendations", and only modify after getting agreement.
 5. **Set the spec**: settle page width, fonts, and palette (defaults in §4–8 of this guide).
 6. **Redraw figure by figure**: describe each figure with the layout DSL (§12), choosing one layout template per figure (§9).
-7. **Write back**: replace the vsdx page XML, page size, preview image, and the object size in Word (§10).
+7. **Write back**: replace the embedded VSDX and preview together. If the preview format and display frame stay the same, use [targeted replacement](cross-platform.md#targeted-figure-replacement); otherwise update the affected frame and relationships (§10).
 8. **Self-check**: XML parses, the diagnostic script reports no issues, every preview passes visual inspection (§13).
 9. **Deliver**: send the revised manuscript to the user, explaining what changed and what limitations remain (e.g. no drag test done in real Visio, which connectors are unglued by design).
 10. **Record**: append modification records (date, version, per-figure changes) to the project ledger.
@@ -285,7 +285,7 @@ xml = f.visio_xml()                                 # Written into the vsdx as v
 - [ ] Connector labels appear only when needed to distinguish a path or condition, travel with the connector, and do not cover arrows or borders
 - [ ] Text not overflowing, hierarchy indentation tidy
 - [ ] Consistent with body text and figure captions; no numbering conflicts
-- [ ] Preview images updated in sync, old previews deleted
+- [ ] Embedded VSDX and previews are in sync; remove obsolete previews only if unreferenced. For targeted replacement, only the approved parts differ
 - [ ] All XML parses; docx readable as a zip
 - [ ] Every preview visually inspected with an image viewer
 - [ ] Delivery notes ask the user to drag a shape in Visio to verify the follow behavior

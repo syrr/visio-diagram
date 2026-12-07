@@ -38,6 +38,8 @@ python scripts/xml_backend/inspect_visio_docx.py out.docx               # re-che
 python -m unittest discover -s tests -v
 ```
 
+Editing only selected embedded figures? Follow [Targeted figure replacement](references/cross-platform.md#targeted-figure-replacement) to keep the body, pagination, and untouched figures out of the write-back. Use the batch command above when changing display frames or preview formats.
+
 Fonts default by operating system (Windows=Arial+Microsoft YaHei / macOS=Helvetica Neue+PingFang / Linux=fontconfig detection); the `VISIO_FONT_LATIN/CJK` and `VISIO_FONT_*_FILE` environment variables can override them. XML backend themes (default `tech-cn`; leave it unset to keep it): a single diagram with `Fig(W, H, theme="mono")`, a whole batch with `build_vsdx.py / build_docx.py --theme mono`. `mono` is also available (black-and-white print); use one theme per document — a theme only changes colors, never meaning. See **`references/cross-platform.md`** for the full description and known limitations. Sections marked "COM route" below describe the deprecated `VDraw` DSL and are kept for existing scripts; canvas sizing (step 1), Word embedding (step 4), the pre-delivery check (step 5) and the style rules apply to every figure.
 
 This skill is for engineering document diagrams that need **precisely controlled layout**. They are not for quick throwaway sketches (inline SVG is faster for that).

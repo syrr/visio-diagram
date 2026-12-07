@@ -38,6 +38,8 @@ python scripts/xml_backend/inspect_visio_docx.py out.docx               # 复查
 python -m unittest discover -s tests -v
 ```
 
+只改 Word 中指定的几张图时，按[定点替换嵌入图](references/cross-platform.zh-CN.md#定点替换嵌入图)操作，不改正文和其余图。需要调整显示框或更换预览格式时，再走上面的批量回写流程。
+
 字体按操作系统取默认（Windows=Arial+微软雅黑 / macOS=Helvetica Neue+苹方 / Linux=fontconfig 检测），环境变量 `VISIO_FONT_LATIN/CJK`、`VISIO_FONT_*_FILE` 可覆盖。XML 后端主题（默认 `tech-cn`，不写不变）：单图 `Fig(W, H, theme="mono")`，整批 `build_vsdx.py / build_docx.py --theme mono`。可选 `mono`（黑白印刷）；一份文档只用一套，主题只换颜色不换语义。完整说明与已知限制见 **`references/cross-platform.zh-CN.md`**。下文标「COM 路线」的章节描述已弃用的 `VDraw` DSL，仅为旧脚本保留；画幅（第 1 步）、嵌入 Word（第 4 步）、交付前核对（第 5 步）与样式规则对所有图都适用。
 
 本 skill 适用于需要**精确控制版式**的中文工程文档配图。不适用于随手画示意图（那种场景用内联 SVG 更快）。
@@ -365,7 +367,7 @@ Word 实测：页数、**最宽表格 vs 栏宽**、每张图尺寸、表格内�
 | `pitfalls.zh-CN.md` | 29 条避坑清单（COM 沙箱、TextBounds 不存在、溢出、1:1、装订线、EMF 尺寸、COM 忙错误、箭头漂移、折点压邻居框、**OLE 图幅被压扁**、**残留 VISIO.EXE 致 OLE 嵌旧内容**、**连接点 Y 向上致 fy 颠倒**、**折线几何须平移进包围盒**、**单条折线连接线配方**、**文字并入宿主**、**上下相邻框连线端点选边**、**连接线自带文本 label=**、**选中折线出现矩形外框（根因 `Misc.ObjType` 未设为 2）**、**图例 `legend()` 忽略 w 致右侧一大片空白**、**连线标签离老远 —— 绝对坐标/并入不贴线**、**图变扁/比例不对 —— 先做三方对照（显示框·bounds·vsdx）**、**Word 存档把 72pt 规范化成 1in**、**静态 EMF 图文字被裁只能整张重绘**、**居中 / 目录页码这两个测量本身的坑**…） |
 | `docx-embed.zh-CN.md` | 两条嵌图路线 + 三个 OOXML 坑的完整修复代码 |
 | `cross-platform.zh-CN.md` | XML 后端完整说明：与 COM 分工、用法、字体、已知限制 |
-| `visio-style-rules.zh-CN.md` | 图稿风格规则与审查清单（版式 / 连线 / 字号 / 配色） |
+| `visio-style-rules.zh-CN.md` | 图意审查（第 3.1 节）、精简用词和交付前检查清单 |
 
 ### assets/
 
