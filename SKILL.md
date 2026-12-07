@@ -363,7 +363,7 @@ Pass criteria: widest table ≤ body column width; bold inside tables = 0; bold 
 | `pitfalls.md` | 29-item pitfall checklist (COM sandbox, TextBounds doesn't exist, overflow, 1:1, gutter, EMF dimensions, COM busy errors, arrow drift, bend points pressing on neighboring boxes, **OLE frame squashed**, **leftover VISIO.EXE makes OLE embed old content**, **connection-point Y pointing up flips fy**, **polyline geometry must be translated into the bounding box**, **single-polyline connector recipe**, **merging text into its host**, **endpoint side choice for vertically adjacent boxes**, **connector-carried text label=**, **rectangular outline when a polyline is selected (root cause: `Misc.ObjType` not set to 2)**, **`legend()` ignoring w leaves a big blank area on the right**, **connector labels far from the line — absolute coordinates / merging not snapping to the line**, **diagram squashed / wrong aspect ratio — first do the three-way comparison (display frame · bounds · vsdx union)**, **Word save normalizing 72pt to 1in**, **static EMF diagram text clipped, only a full redraw fixes it**, **the centering / table-of-contents page-number measurements themselves are the pitfall**…) |
 | `docx-embed.md` | Both embedding routes + complete fix code for the three OOXML pitfalls |
 | `cross-platform.md` | Full XML backend description: division of labor with COM, usage, fonts, known limitations |
-| `visio-style-rules.md` | Diagram style rules and review checklist (layout / connectors / font sizes / colors) |
+| `visio-style-rules.md` | Semantic review (§3.1), concise wording, and the pre-delivery checklist |
 
 ### assets/
 

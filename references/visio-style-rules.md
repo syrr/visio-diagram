@@ -2,7 +2,7 @@
 
 # General Guide to Modifying Embedded Visio Objects (for LLMs / Agents)
 
-Version: v2.3 (2026-11-19)
+Version: v2.4 (2026-12-07)
 Scope: any Visio object (.vsdx OLE object) embedded in a Word (.docx) document, and standalone .vsdx artwork. Not tied to any specific project.
 Audience: LLMs / agents responsible for inspecting, unifying the style of, redrawing, or modifying such figures, as well as human editors.
 How to use: read §1–3 first to settle the workflow; follow the visual rules in §4–9 when modifying figures, the structural rules in §10 when touching files; tools are in §11–12, and the pre-delivery checklist is §13. The user's explicit requirements take priority over this guide; the guide's defaults (page width, palette, fonts) may be replaced as a whole per document or per user request, but only one set may be used within a single document.
@@ -13,7 +13,7 @@ How to use: read §1–3 first to settle the workflow; follow the visual rules i
 
 ## 1. General Principles
 
-1. **Content unchanged, form unified.** Keep all entities, relationships, and text of the original figure; change content only to fix clear errors (text/figure mismatch, dangling arrows, duplicate numbering), and record each change.
+1. **Preserve meaning, unify form.** Keep entities, relationships, and constraints that affect interpretation. Shorten or remove redundant text. Record the basis for fixes to mismatched content or incorrect arrows.
 2. **One figure, one idea.** Each figure answers a single question (composition, flow, timing, correspondence); don't mix drawing styles.
 3. **Consistent with the body text.** Names, numbers, and flow order in the figure match the body text and the figure caption; when they disagree, change the figure to align with the text first, and record it.
 4. **Stay editable.** The figure must remain an embedded object that can be edited in Visio by double-clicking; never replace it with a plain picture.
@@ -24,7 +24,7 @@ How to use: read §1–3 first to settle the workflow; follow the visual rules i
 
 1. **Back up and unpack**: save the source manuscript as a read-only copy; a docx is a zip, so unpack it into a temp directory.
 2. **Inventory**: run the diagnostic script (§11.3) to list each object's embedding file, preview file, page size, Word display size, font sizes, and connector problems; build a "figure number → embedding file" cross-reference in document order and write it into the project ledger.
-3. **Visual inspection**: render each figure's preview as a PNG and check every one with an image viewer for overlaps, overflow, dangling ends, and text pressed against lines.
+3. **Inspect meaning and layout**: use §3.1 to compare the diagram with the body. Render every figure as PNG and check overlaps, overflow, dangling ends, and text pressed against lines.
 4. **Issue a diagnostic report**: first give the user "global issues + per-figure issues + recommendations", and only modify after getting agreement.
 5. **Set the spec**: settle page width, fonts, and palette (defaults in §4–8 of this guide).
 6. **Redraw figure by figure**: describe each figure with the layout DSL (§12), choosing one layout template per figure (§9).
@@ -54,6 +54,12 @@ How to use: read §1–3 first to settle the workflow; follow the visual rules i
 
 Note: lines whose endpoints by nature have no shape there — timelines, tick marks, separators — may be ignored in the "unglued connector" diagnosis; all other unglued connectors must be handled.
 
+### 3.1 Check meaning before layout
+
+- **Trace each arrow.** Check its sender, receiver, payload or command, and order against the body. Do not draw control commands and business data as one path, or place service-side responsibilities in a UI lane. Make alternatives, order, and failure conditions distinguishable.
+- **Give each box one job.** Use familiar nouns and verbs, such as “View results” and “Record submission time.” Aim for one or two lines per box. Retain precise terms only where they distinguish an interface, format, or measurement point; move implementation details, parameter lists, examples, and repeated explanations to the body or caption. Plain wording must not conflate distinct events.
+- **Align before adding bends.** When adjacent boxes have a clear path, align the midpoints of their facing edges and use one horizontal or vertical segment. Bend only to route around obstacles or separate paths. Keep the endpoints glued to their shapes.
+
 ## 4. Layout and Dimensions
 
 | Item | Rule |
@@ -74,7 +80,7 @@ Note: lines whose endpoints by nature have no shape there — timelines, tick ma
 | Key box text | Same as above | 9 pt | Bold | #1F3864 |
 | Container title (title band) | Same as above | 9 pt | Bold | #FFFFFF |
 | In-figure title | Same as above | 10 pt | Bold | #1F3864 |
-| Connector text (decision branches only) | Same as above | 8 pt | Regular | #404040 |
+| Essential connector labels | Same as above | 8 pt | Regular | #404040 |
 | Floor in crowded spots | — | No less than 7.5 pt (counted as the effective size in Word) | — | — |
 
 - Write `Font` and `AsianFont` in every shape's Character section; leave no formula errors.
@@ -108,7 +114,7 @@ Usage: single figure `Fig(W, H, theme="mono")`; batch `build_vsdx.py / build_doc
 | lane header swimlane header | #1F3864 | — | — | #FFFFFF bold | Left-side swimlane title, about 22 mm wide |
 
 - Rounded corners: rectangles are always square (`Rounding=0`); only the start/end terminators of flowcharts use rounded corners (capsule shape).
-- Keep it simple: no legends, annotations, or explanatory text on figures; connectors carry a condition label only on decision branches (e.g. "Pass/Fail"). Meanings previously carried by connector labels (path names, data content) become nodes instead; explanatory text goes in the body. Figure numbers and names appear only in the body-text caption.
+- Put explanations and examples in the body. Keep only short annotations that prevent misreading. Label a line only to show a decision or to distinguish an otherwise ambiguous path. Figure numbers and names belong in the caption.
 - No shadows, no gradients, no 3D.
 - dark: at most 2 per figure; ok / warn only for classifying results, not decoration.
 
@@ -161,12 +167,12 @@ Goal: when the user drags any shape in Visio, the endpoints of connectors attach
 ### 7.3 Connector Text
 - Connector text is written in the **connector's own text**, not a separate text box; that way the text moves with the line when the connector or a shape is dragged, and is deleted together with the connector.
 - How to write it: in the connector Shape add `TxtPinX/TxtPinY` (formulas proportional to Width/Height; for the zero-span direction see the previous item; place at the midpoint of the longest segment), `TxtWidth/TxtHeight`, `TxtLocPinX=TxtWidth*0.5`, `TxtLocPinY=TxtHeight*0.5`, `TxtAngle=0`, a white text background `TextBkgnd` (`F="RGB(255,255,255)"`), `TextBkgndTrans=0`, and zero text margins; then add Character (8 pt) and Paragraph (centered) sections, and finally `<Text>`.
-- Use it only on decision branches (meanings beyond 7.1 become nodes).
+- Use short conditions on decision branches (e.g. “Pass” / “Fail”). Add a short label when paths would otherwise be ambiguous (e.g. “Send data” / “Deploy configuration”); do not repeat the endpoint labels.
 
 ## 8. Titles, Numbering, and Explanations
 
 - Figure numbers and names come from the Word caption; don't repeat the figure number inside the figure.
-- No legends or on-figure annotations; explain what line types mean in the body text, or express them with nodes instead.
+- Avoid redundant legends and notes. Keep short qualifications that affect interpretation (e.g. “not to scale”); move other explanations to the body.
 - Number steps with ①②③…; only one numbering set per figure.
 - Figure terminology matches the body text: when the body text's wording changes (e.g. some function changes from "store and look up" to "infer by model"), the node names in the affected figures change in step, and are recorded.
 
@@ -267,14 +273,16 @@ xml = f.visio_xml()                                 # Written into the vsdx as v
 
 ## 13. Pre-Delivery Self-Check Checklist
 
+- [ ] Arrow ownership, direction, order, and inputs/outputs match the body; plain labels preserve essential distinctions
+
 - [ ] Page width = text-block width, 100% in Word with aspect ratio locked (diagnostic script shows no "scaling/stretching/unlocked")
 - [ ] Fonts unified: body 9 pt, connector text 8 pt, effective font size ≥ 7.5 pt, no formula errors
 - [ ] Only one palette used; dark ≤ 2
-- [ ] Rectangles square (except terminators); no legends, no on-figure annotations
+- [ ] Rectangles square (except terminators); no redundant legends, titles, or explanations
 - [ ] All connectors orthogonal, not crossing unrelated shapes
 - [ ] All connectors with shapes at both ends glued: BeginX/EndX have `PAR(PNT(...))` formulas, `<Connects>` one-to-one; the only unglued ones left are axes, ticks, separators
 - [ ] No branches starting from the middle of a line
-- [ ] Connector text only on decision branches, written in the connector's own text, with no standalone label text boxes
+- [ ] Connector labels appear only when needed to distinguish a path or condition, travel with the connector, and do not cover arrows or borders
 - [ ] Text not overflowing, hierarchy indentation tidy
 - [ ] Consistent with body text and figure captions; no numbering conflicts
 - [ ] Preview images updated in sync, old previews deleted
