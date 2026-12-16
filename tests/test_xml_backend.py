@@ -232,7 +232,7 @@ class TestThemes(unittest.TestCase):
                 self.assertNotIn('#1F3864', z.read('visio/pages/page1.xml').decode())
 
 
-def make_docx(path, vsdx_bytes):
+def make_docx(path, vsdx_bytes, single_quotes=False, shapetype_lock=False):
     ct = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
           '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
           '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
@@ -259,6 +259,13 @@ def make_docx(path, vsdx_bytes):
            '<v:imagedata r:id="rId2" o:title=""/></v:shape>'
            '<o:OLEObject Type="Embed" ProgID="Visio.Drawing.15" ShapeID="_x0000_i1025" DrawAspect="Content" ObjectID="_1" r:id="rId3"/>'
            '</w:object></w:r></w:p></w:body></w:document>')
+    if shapetype_lock:   # 前面有一个 <v:shapetype>，其 o:lock 不应被当成对象自己的
+        doc = doc.replace('<w:object w:dxaOrig="5000" w:dyaOrig="3000">',
+                          '<w:object w:dxaOrig="5000" w:dyaOrig="3000"><v:shapetype id="_x0000_t75" coordsize="21600,21600">'
+                          '<o:lock v:ext="edit" aspectratio="f"/></v:shapetype>')
+    if single_quotes:    # 属性一律改成单引号（XML 合法；部分工具这样写）
+        drels = re.sub(r'="([^"]*)"', r"='\1'", drels)
+        doc = re.sub(r'="([^"]*)"', r"='\1'", doc)
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as z:
         z.writestr('[Content_Types].xml', ct)
         z.writestr('_rels/.rels', rels)
@@ -398,3 +405,154 @@ class TestPipeline(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class NativeLabelsAndContainerTitles(unittest.TestCase):
+    def _fig(self, theme=None):
+        f = Fig(120, 60, theme=theme) if theme else Fig(120, 60)
+        f.container('L', 0, 0, 120, 60, '层名\n（侧）', band=False, title_pos='ml', title_w=24)
+        f.box('a', 30, 10, 20, 10, 'A'); f.box('b', 90, 40, 20, 10, 'B')
+        f.conn('a', 'r', 'b', 't', label='下发')        # L 形：横段 50→100，竖段 15→40
+        return f
+
+    def _label_shape(self, root):
+        return [sh for sh in connectors(root) if sh.find('v:Text', NS) is not None][0]
+
+    def test_handle_cells_and_formulas(self):
+        sh = self._label_shape(page_root(self._fig()))
+        c = cells(sh)
+        self.assertEqual(c['TxtPinX'].get('F'), 'SETATREF(Controls.TextPosition)')
+        self.assertEqual(c['TxtPinY'].get('F'), 'SETATREF(Controls.TextPosition.Y)')
+        row = sh.find('v:Section[@N="Control"]/v:Row[@N="TextPosition"]', NS)
+        self.assertIsNotNone(row)
+        rc = {x.get('N'): x for x in row.findall('v:Cell', NS)}
+        self.assertEqual(rc['XDyn'].get('F'), 'Controls.TextPosition')
+        self.assertEqual(rc['YDyn'].get('F'), 'Controls.TextPosition.Y')
+        # 控制点自身随连线伸缩（端点移动后文字跟线），且 V 与 TxtPin 一致
+        W, H = float(c['Width'].get('V')), float(c['Height'].get('V'))
+        for k, pin in (('X', 'TxtPinX'), ('Y', 'TxtPinY')):
+            self.assertRegex(rc[k].get('F') or '', r'^(Width|Height)\*')
+            self.assertAlmostEqual(eval_span(rc[k].get('F'), W, H), float(rc[k].get('V')), places=5)
+            self.assertAlmostEqual(float(rc[k].get('V')), float(c[pin].get('V')), places=6)
+
+    def test_handle_follows_end_move(self):
+        """把终点移动 dx/dy 后，按公式重算的控制点仍落在折线上。"""
+        sh = self._label_shape(page_root(self._fig()))
+        c = cells(sh)
+        W, H = float(c['Width'].get('V')), float(c['Height'].get('V'))
+        rc = {x.get('N'): x for x in sh.find('v:Section[@N="Control"]/v:Row', NS).findall('v:Cell', NS)}
+        for W2, H2 in ((W + 0.4, H), (W, H - 0.3), (W * 0.6, H * 1.5)):
+            pts = [(eval_span(r.find('v:Cell[@N="X"]', NS).get('F'), W2, H2),
+                    eval_span(r.find('v:Cell[@N="Y"]', NS).get('F'), W2, H2)) for r in geom_rows(sh)]
+            p = (eval_span(rc['X'].get('F'), W2, H2), eval_span(rc['Y'].get('F'), W2, H2))
+            d = min(vlib._seg_dist(a, b, p) for a, b in zip(pts, pts[1:]))
+            self.assertLess(d, 1e-6, (W2, H2, p, pts))
+
+    def test_label_on_path_default_and_lpos(self):
+        f = Fig(100, 60)
+        l = f.line([(10, 10), (10, 50), (90, 50)], label='x')            # 总长 120，中点在横段 x=30
+        self.assertEqual((round(l['lpos'][0], 6), round(l['lpos'][1], 6)), (30, 50))
+        l = f.line([(10, 10), (10, 50), (90, 50)], label='x', lpos=(5, 20))  # 投影到竖段
+        self.assertEqual((round(l['lpos'][0], 6), round(l['lpos'][1], 6)), (10, 20))
+
+    def test_label_theme_color(self):
+        for theme in ('tech-cn', 'mono'):
+            f = self._fig(theme)
+            sh = self._label_shape(page_root(f))
+            col = sh.find('v:Section[@N="Character"]/v:Row/v:Cell[@N="Color"]', NS).get('V')
+            self.assertEqual(col.upper(), f.palette['label_text'].upper(), theme)
+
+    def test_container_title_in_own_text(self):
+        f = self._fig()
+        self.assertFalse([it for it in f.items if it['kind'] == 'box' and it['text'].startswith('层名')])
+        root = page_root(f)
+        sh = [s for s in root.iter(f'{{{NS["v"]}}}Shape') if s.find('v:Text', NS) is not None
+              and '层名' in ''.join(s.find('v:Text', NS).itertext())][0]
+        c = cells(sh)
+        self.assertEqual(c['VerticalAlign'].get('V'), '1')                         # ml：竖直居中
+        self.assertAlmostEqual(float(c['TxtWidth'].get('V')) * 25.4, 24, places=3)  # title_w 栏宽
+        self.assertEqual(c['TxtPinX'].get('F'), 'TxtWidth*0.5')                    # 靠左一栏
+        self.assertEqual(c['FillForegnd'].get('V').upper(), f.palette['container_fill'].upper())
+        with self.assertRaises(ValueError):
+            f.container('M', 0, 0, 10, 10, 't', band=False, title_pos='zz')
+
+    def test_valign_bottom(self):
+        f = Fig(50, 30)
+        f.box('a', 5, 5, 30, 20, 'A', valign='b')
+        sh = [s for s in page_root(f).iter(f'{{{NS["v"]}}}Shape') if s.find('v:Text', NS) is not None][0]
+        self.assertEqual(cells(sh)['VerticalAlign'].get('V'), '2')
+        with self.assertRaises(ValueError):
+            f.box('b', 5, 5, 30, 20, 'B', valign='x')
+
+    def test_check_covers_container_title_and_label(self):
+        f = Fig(120, 40)
+        f.container('L', 0, 0, 120, 40, '很长很长的层名称', band=False, title_pos='ml', title_w=15)
+        f.box('a', 30, 10, 20, 10, 'A'); f.box('b', 54, 10, 20, 10, 'B')
+        f.conn('a', 'r', 'b', 'l', label='很长的连线文字')                 # 横段只有 4 mm
+        issues = f.check(verbose=False)
+        self.assertTrue(any('分组框标题' in x for x in issues), issues)
+        self.assertTrue(any('连线文字' in x for x in issues), issues)
+        g = self._fig()
+        self.assertEqual(g.check(verbose=False), [])
+
+
+class SingleQuotedAttributes(unittest.TestCase):
+    def test_xmlattr(self):
+        import xmlattr
+        s = "<o:OLEObject Type='Embed' ProgID=\"Visio.Drawing.15\" r:id='rId3'/>"
+        self.assertEqual(xmlattr.attr(s, 'ProgID'), 'Visio.Drawing.15')
+        self.assertEqual(xmlattr.attr(s, 'r:id'), 'rId3')
+        self.assertIsNone(xmlattr.attr(s, 'id'))                 # 不把 r:id 当成 id
+        self.assertEqual(xmlattr.set_attr(s, 'r:id', 'rId9')[0].count("r:id='rId9'"), 1)
+        rels = ("<Relationships><Relationship Id='rId2' Type='x' Target='media/a.emf'/>"
+                '<Relationship Target="embeddings/b.vsdx" Id="rId3" Type="y"/></Relationships>')
+        self.assertEqual(xmlattr.rels_map(rels), {'rId2': 'media/a.emf', 'rId3': 'embeddings/b.vsdx'})
+
+    def test_docx_roundtrip_single_quotes_and_shapetype_lock(self):
+        d = tempfile.mkdtemp()
+        try:
+            blank = os.path.join(d, 'blank.vsdx')
+            vsdxpkg.zipdir(vsdxpkg.BLANK, blank)
+            src, tpl, out = os.path.join(d, 'src.docx'), os.path.join(d, 'tpl'), os.path.join(d, 'out.docx')
+            with open(blank, 'rb') as fh:
+                make_docx(src, fh.read(), single_quotes=True, shapetype_lock=True)
+            import build_docx, extract_vsdx, visio_finish
+            with contextlib.redirect_stdout(io.StringIO()):
+                extract_vsdx.main(src, tpl)
+                build_docx.build(src, EXAMPLE, tpl, out)
+            self.assertEqual(visio_finish.list_embeds(out),
+                             [('word/embeddings/Microsoft_Visio_Drawing.vsdx', 'word/media/figdemo-1.png')])
+            with zipfile.ZipFile(out) as z:
+                doc = z.read('word/document.xml').decode()
+                rels = z.read('word/_rels/document.xml.rels').decode()
+            self.assertIn("Target='media/figdemo-1.png'", rels)
+            self.assertIn(f"style='width:{150/25.4*72:.2f}pt;height:{70/25.4*72:.2f}pt", doc)
+            self.assertIn(f"w:dxaOrig='{round(150 / 25.4 * 1440)}'", doc)
+            st = re.search(r'<v:shapetype\b.*?</v:shapetype>', doc, re.S).group(0)
+            self.assertIn("aspectratio='f'", st)                    # shapetype 的不动
+            shp = re.search(r'<v:shape .*?</v:shape>', doc, re.S).group(0)
+            self.assertIn('aspectratio="t"', shp)                   # 对象自己的被锁定
+            env = dict(os.environ, PYTHONIOENCODING='utf-8')
+            r = subprocess.run([sys.executable, os.path.join(XB, 'inspect_visio_docx.py'), out],
+                               capture_output=True, text=True, encoding='utf-8', env=env, check=True)
+            self.assertIn('Visio.Drawing.15', r.stdout)
+            self.assertIn('问题：无', r.stdout)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_visio_finish_xml_expect_reads_labels(self):
+        import visio_finish
+        d = tempfile.mkdtemp()
+        try:
+            f = Fig(100, 40)
+            f.box('a', 10, 10, 20, 10, 'A'); f.box('b', 70, 10, 20, 10, 'B')
+            f.conn('a', 'r', 'b', 'l', label='下发')
+            p = os.path.join(d, 'x.vsdx')
+            vsdxpkg.build_vsdx(f, vsdxpkg.BLANK, p)
+            exp = visio_finish.xml_expect(p)
+            e = [v for v in exp.values() if 'label' in v][0]
+            self.assertTrue(e['handle'])
+            self.assertAlmostEqual(e['label'][0], 50, places=3)        # 页面坐标 mm（横段中点）
+            self.assertAlmostEqual(e['label'][1], 40 - 15, places=3)   # Y 向上
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
