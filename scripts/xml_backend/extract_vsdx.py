@@ -7,6 +7,8 @@
 只读原稿。依赖：Python 3 标准库。
 """
 import os, re, shutil, sys, zipfile
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from xmlattr import attrs, rels_map  # noqa: E402
 
 
 def main(docx, out):
@@ -14,11 +16,10 @@ def main(docx, out):
     with zipfile.ZipFile(docx) as z:
         rels = z.read('word/_rels/document.xml.rels').decode('utf8')
         doc = z.read('word/document.xml').decode('utf8')
-        rid = {re.search(r'Id="([^"]+)"', r).group(1): re.search(r'Target="([^"]+)"', r).group(1)
-               for r in re.findall(r'<Relationship [^>]*?/>', rels)}
+        rid = rels_map(rels)
         n = 0
         for i, m in enumerate(re.finditer(r'<w:object [^>]*>.*?</w:object>', doc, flags=re.S), 1):
-            ids = re.findall(r'r:id="([^"]+)"', m.group(0))   # Word 的 rId 不一定是 rId+数字
+            ids = attrs(m.group(0), 'r:id')   # Word 的 rId 不一定是 rId+数字
             emb = [rid[x] for x in ids if x in rid and rid[x].lower().endswith('.vsdx')]
             if not emb:
                 continue

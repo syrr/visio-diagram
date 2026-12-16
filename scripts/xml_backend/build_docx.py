@@ -10,6 +10,7 @@ import argparse, importlib.util, os, re, shutil, sys, tempfile, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from vsdxpkg import BLANK, build_vsdx
 from vlib import list_themes, set_default_theme
+from xmlattr import attr, has_attr, rels_map, set_attr
 
 
 def load_figs(path):
@@ -45,9 +46,7 @@ def build(src, figspecs, templates, out, preview=None, theme=None):
         rels_p = os.path.join(dx, 'word', '_rels', 'document.xml.rels')
         doc_p = os.path.join(dx, 'word', 'document.xml')
         rels, doc = _read(rels_p), _read(doc_p)
-        rid_target = {}
-        for r in re.findall(r'<Relationship [^>]*?/>', rels):
-            rid_target[re.search(r'Id="([^"]+)"', r).group(1)] = re.search(r'Target="([^"]+)"', r).group(1)
+        rid_target = rels_map(rels)
 
         removed = []
         for name, suf, fn in figs:
@@ -69,31 +68,35 @@ def build(src, figspecs, templates, out, preview=None, theme=None):
             ole = [k for k, v in rid_target.items() if v.endswith('embeddings/' + emb)]
             if not ole:
                 raise SystemExit(f'图 {name}：document.xml.rels 里没有指向 {emb} 的关系')
-            m = re.search(r'<w:object [^>]*>(?:(?!</w:object>).)*?r:id="' + re.escape(ole[0]) +
-                          r'"(?:(?!</w:object>).)*?</w:object>', doc, flags=re.S)
+            m = re.search(r'<w:object [^>]*>(?:(?!</w:object>).)*?r:id=["\']' + re.escape(ole[0]) +
+                          r'["\'](?:(?!</w:object>).)*?</w:object>', doc, flags=re.S)
             if not m:
                 raise SystemExit(f'图 {name}：document.xml 里没有引用 {ole[0]} 的 <w:object>')
             obj = m.group(0)
-            mi = re.search(r'<v:imagedata [^>]*r:id="([^"]+)"', obj)
-            if not mi:
+            mi = re.search(r'<v:imagedata\b[^>]*>', obj)
+            img_rid = attr(mi.group(0), 'r:id') if mi else None
+            if not img_rid:
                 raise SystemExit(f'图 {name}：对象里没有 <v:imagedata> 预览')
-            img_rid = mi.group(1)
             old_img = rid_target[img_rid]
             removed.append(old_img)
-            rels = rels.replace(f'Target="{old_img}"', f'Target="media/{png}"')
+            rels, _ = set_attr(rels, 'Target', f'media/{png}', val=re.escape(old_img))
             wpt, hpt = f.W / 25.4 * 72, f.H / 25.4 * 72
-            new, n = re.subn(r'style="width:[^;"]*;height:[^;"]*', f'style="width:{wpt:.2f}pt;height:{hpt:.2f}pt', obj, count=1)
+            new, n = re.subn(r'(style=["\'])width:[^;"\']*;height:[^;"\']*', lambda m_: f'{m_.group(1)}width:{wpt:.2f}pt;height:{hpt:.2f}pt', obj, count=1)
             if not n:
                 raise SystemExit(f'图 {name}：v:shape 没有 width/height 样式')
-            new = re.sub(r'w:dxaOrig="\d+"', f'w:dxaOrig="{round(f.W / 25.4 * 1440)}"', new)
-            new = re.sub(r'w:dyaOrig="\d+"', f'w:dyaOrig="{round(f.H / 25.4 * 1440)}"', new)
-            # 锁定纵横比：已有 o:lock 改为 t，没有则补一个
-            if re.search(r'<o:lock\b[^>]*aspectratio=', new):
-                new = re.sub(r'(<o:lock\b[^>]*aspectratio=)"[^"]*"', r'\1"t"', new)
+            new, _ = set_attr(new, 'w:dxaOrig', round(f.W / 25.4 * 1440), val=r'\d+')
+            new, _ = set_attr(new, 'w:dyaOrig', round(f.H / 25.4 * 1440), val=r'\d+')
+            # 锁定纵横比：只改 <v:shape> 自身（<v:shapetype> 里的 o:lock 不算），已有 o:lock 改为 t，没有则补一个
+            ms = re.search(r'<v:shape [^>]*>.*?</v:shape>', new, flags=re.S)
+            if not ms:
+                raise SystemExit(f'图 {name}：找不到 <v:shape>，无法锁定纵横比')
+            shp = ms.group(0)
+            lk = re.search(r'<o:lock\b[^>]*aspectratio\s*=[^>]*>', shp)
+            if lk:
+                shp2 = shp.replace(lk.group(0), set_attr(lk.group(0), 'aspectratio', 't')[0])
             else:
-                new, n = re.subn(r'(</v:shape>)', r'<o:lock v:ext="edit" aspectratio="t"/>\1', new, count=1)
-                if not n:
-                    raise SystemExit(f'图 {name}：找不到 </v:shape>，无法锁定纵横比')
+                shp2 = shp.replace('</v:shape>', '<o:lock v:ext="edit" aspectratio="t"/></v:shape>')
+            new = new.replace(shp, shp2)
             doc = doc.replace(obj, new)
             shutil.copy(os.path.join(outdir, png), os.path.join(dx, 'word', 'media', png))
             print(name, emb, img_rid, old_img, f'{f.W}x{f.H}mm')
@@ -110,9 +113,8 @@ def build(src, figspecs, templates, out, preview=None, theme=None):
                     other_rels.append(_read(rp))
         for o in dict.fromkeys(removed):
             base = os.path.basename(o)
-            still_used = f'Target="{o}"' in rels or any(
-                re.search(r'Target="[^"]*/' + re.escape(base) + '"', r) or f'Target="{base}"' in r
-                for r in other_rels)
+            still_used = has_attr(rels, 'Target', o) or any(
+                attr(r, 'Target', r'(?:[^"\']*/)?' + re.escape(base)) is not None for r in other_rels)
             path = os.path.join(dx, 'word', o)
             if not still_used and os.path.exists(path):
                 os.remove(path)

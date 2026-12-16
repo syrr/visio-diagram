@@ -39,8 +39,8 @@ def build_vsdx(fig, template_dir, out_path, work_dir=None):
             raise ValueError(f'模板 {template_dir} 有 {n_pages} 页；XML 后端只重写 page1，请换单页模板')
         with open(os.path.join(work_dir, 'visio', 'pages', 'page1.xml'), 'w', encoding='utf8') as fh:
             fh.write(fig.visio_xml())
-        pg = re.sub(r'(<Cell N="PageWidth" V=")[^"]*', lambda m: m.group(1) + f'{fig.W/25.4:.9f}', pg)
-        pg = re.sub(r'(<Cell N="PageHeight" V=")[^"]*', lambda m: m.group(1) + f'{fig.H/25.4:.9f}', pg)
+        pg = re.sub(r'(<Cell N=["\']PageWidth["\'] V=["\'])[^"\']*', lambda m: m.group(1) + f'{fig.W/25.4:.9f}', pg)
+        pg = re.sub(r'(<Cell N=["\']PageHeight["\'] V=["\'])[^"\']*', lambda m: m.group(1) + f'{fig.H/25.4:.9f}', pg)
         with open(pp, 'w', encoding='utf8') as fh:
             fh.write(pg)
         zipdir(work_dir, out_path)

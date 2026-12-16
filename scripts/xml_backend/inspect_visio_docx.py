@@ -8,16 +8,15 @@ import re
 import sys
 import zipfile
 import xml.etree.ElementTree as ET
+import os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from xmlattr import attr, has_attr, rels_map as _rels_map  # noqa: E402
 
 NS = {'v': 'http://schemas.microsoft.com/office/visio/2012/main'}
 
 
 def rels_map(z, path):
-    m = {}
-    for r in re.finditer(r'<Relationship [^>]*?/>', z.read(path).decode('utf8')):
-        s = r.group(0)
-        m[re.search(r'Id="([^"]+)"', s).group(1)] = re.search(r'Target="([^"]+)"', s).group(1)
-    return m
+    return _rels_map(z.read(path).decode('utf8'))
 
 
 def cell(sh, name):
@@ -29,8 +28,8 @@ def inspect_vsdx(blob):
     import io
     vz = zipfile.ZipFile(io.BytesIO(blob))
     pages = vz.read('visio/pages/pages.xml').decode('utf8')
-    pw = float(re.search(r'N="PageWidth" V="([^"]+)"', pages).group(1)) * 25.4
-    ph = float(re.search(r'N="PageHeight" V="([^"]+)"', pages).group(1)) * 25.4
+    pw = float(re.search(r'N=["\x27]PageWidth["\x27] V=["\x27]([^"\x27]+)["\x27]', pages).group(1)) * 25.4
+    ph = float(re.search(r'N=["\x27]PageHeight["\x27] V=["\x27]([^"\x27]+)["\x27]', pages).group(1)) * 25.4
     page_files = sorted(n for n in vz.namelist() if re.match(r'visio/pages/page\d+\.xml$', n))
     stats = dict(pages=len(page_files), shapes=0, lines=0, slanted=0, unglued=0, bare=0, value_err=0, sizes=set())
     for pf in page_files:
@@ -89,13 +88,15 @@ def main(path):
     objs = re.findall(r'<w:object [^>]*>.*?</w:object>', doc, flags=re.S)
     print(f'{len(objs)} 个嵌入对象')
     for i, obj in enumerate(objs, 1):
-        prog = re.search(r'ProgID="([^"]+)"', obj)
-        ole = re.search(r'<o:OLEObject [^>]*r:id="([^"]+)"', obj)
-        img = re.search(r'<v:imagedata r:id="([^"]+)"', obj)
-        st = re.search(r'style="width:([\d.]+)pt;height:([\d.]+)pt', obj)
-        lock = 'aspectratio="t"' in obj.split('<v:shape ', 1)[-1].split('</v:shape>')[0]
-        target = rels.get(ole.group(1), '?') if ole else '?'
-        line = f'#{i:02d} {prog.group(1) if prog else "?"} {target.split("/")[-1]} 预览={rels.get(img.group(1), "?").split("/")[-1] if img else "?"}'
+        prog = attr(obj, 'ProgID')
+        mo = re.search(r'<o:OLEObject\b[^>]*>', obj)
+        ole = attr(mo.group(0), 'r:id') if mo else None
+        mi = re.search(r'<v:imagedata\b[^>]*>', obj)
+        img = attr(mi.group(0), 'r:id') if mi else None
+        st = re.search(r'style=["\']width:([\d.]+)pt;height:([\d.]+)pt', obj)
+        lock = has_attr(obj.split('<v:shape ', 1)[-1].split('</v:shape>')[0], 'aspectratio', 't')
+        target = rels.get(ole, '?') if ole else '?'
+        line = f'#{i:02d} {prog or "?"} {target.split("/")[-1]} 预览={rels.get(img, "?").split("/")[-1] if img else "?"}'
         if not target.endswith('.vsdx'):
             print(line, '(非 vsdx，跳过)')
             continue
