@@ -111,8 +111,8 @@ class Fig:
             raise ValueError(f'圆角 r 只对矩形有效，{shape} 不支持')
         if align not in ('l', 'c', 'r'):
             raise ValueError(f"align 只能是 'l' / 'c' / 'r'，收到 {align!r}")
-        if valign not in ('t', 'm'):
-            raise ValueError(f"valign 只能是 't' / 'm'，收到 {valign!r}")
+        if valign not in ('t', 'm', 'b'):
+            raise ValueError(f"valign 只能是 't' / 'm' / 'b'，收到 {valign!r}")
         if style not in self.styles:
             raise ValueError(f'未知样式 {style!r}，可选：{", ".join(self.styles)}')
         if id and id in self.boxes:
@@ -136,18 +136,27 @@ class Fig:
     def text(self, x, y, w, h, text, style='text', align='c', size=None, bold=None, valign='m'):
         return self.box(None, x, y, w, h, text, style, align, 0, size, bold, valign)
 
-    def container(self, id, x, y, w, h, title, dashed=False, band=True, tw=None):
+    def container(self, id, x, y, w, h, title, dashed=False, band=True, tw=None, fill=None, line=None, lw=0.75,
+                  band_style='band', title_pos='tl', title_w=None, title_style='title', title_size=None):
+        """分组框。band=True：左上角色块标题带（独立形状）。
+        band=False：标题直接写在分组框矩形自身的文字里（与在 Visio 中改矩形文字、设对齐方式一致），
+        title_pos 取 'tl' 'ml' 'bl' 'tc' 'tr'（左上/左中/左下/中上/右上）；
+        title_w（mm）给定时文字块宽度限定为左侧 title_w 宽的一栏、栏内居中（如分层架构左侧层名）。"""
         if id and id in self.boxes:
             raise ValueError(f'形状 id {id!r} 重复')
-        c = dict(kind='container', id=id, x=x, y=y, w=w, h=h, title=title, dashed=dashed, band=band)
+        if title_pos not in TITLE_POS:
+            raise ValueError(f'title_pos 只能是 {"/".join(TITLE_POS)}，收到 {title_pos!r}')
+        if title_style not in self.styles:
+            raise ValueError(f'未知样式 {title_style!r}')
+        c = dict(kind='container', id=id, x=x, y=y, w=w, h=h, title=title, dashed=dashed, band=band,
+                 fill=fill or self.palette['container_fill'], line=line or self.palette['container_line'], lw=lw,
+                 title_pos=title_pos, title_w=title_w, title_style=title_style, title_size=title_size)
         self.items.append(c)
         if id:
-            self.boxes[id] = dict(x=x, y=y, w=w, h=h)
+            self.boxes[id] = c
         if title and band:
             bw = tw or max(30, len(title) * 3.6 + 8)
-            self.box(None, x, y, bw, 6.5, title, 'band', 'c', 0)['band_of'] = id
-        elif title:
-            self.box(None, x + 2, y + 1, w - 4, 6, title, 'title', 'l', 0)
+            self.box(None, x, y, bw, 6.5, title, band_style, 'c', 0)['band_of'] = id
         return c
 
     def anchor(self, id, side, f=0.5):
@@ -167,16 +176,17 @@ class Fig:
                 raise ValueError(f'{shp} {id!r} 的 {side} 边只有中点连接点（f=0.5），收到 f={f}')
         return {'t': (x + w * f, y), 'b': (x + w * f, y + h), 'l': (x, y + h * f), 'r': (x + w, y + h * f)}[side]
 
-    def line(self, pts, dashed=False, arrow='end', color=None, label=None, lpos=None, lw=1.0, src=None, dst=None):
-        # label is the connector's own text (Visio connector Text), not a separate text shape
+    def line(self, pts, dashed=False, arrow='end', color=None, label=None, lpos=None, lw=1.0, src=None, dst=None,
+             label_size=8.0):
+        """label 是连接线自身的文字（与 Visio 动态连接线相同：TxtPin 引用 Controls.TextPosition，
+        选中连线有黄色控制点可拖动文字）。文字中心总在连线上：默认取路径长度中点；
+        给 lpos 时取连线上离 lpos 最近的点（只用来选落在哪一段、段上哪里）。"""
         if len(pts) < 2:
             raise ValueError(f'连线至少需要 2 个点，收到 {len(pts)} 个')
-        if label and lpos is None:
-            best = max(range(len(pts) - 1), key=lambda i: math.dist(pts[i], pts[i + 1]))
-            (x1, y1), (x2, y2) = pts[best], pts[best + 1]
-            lpos = ((x1 + x2) / 2, (y1 + y2) / 2)
+        if label:
+            lpos = _on_path(pts, lpos)
         l = dict(kind='line', pts=pts, dashed=dashed, arrow=arrow, color=color or (self.palette['conn_dashed'] if dashed else self.palette['conn_line']), lw=lw,
-                 src=src, dst=dst, label=label, lpos=lpos)
+                 src=src, dst=dst, label=label, lpos=lpos, label_size=label_size)
         self.items.append(l)
         return l
 
@@ -223,7 +233,22 @@ class Fig:
                 if it['dashed']:
                     dashed_poly(d, [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)], self.palette['container_line'], max(1, int(0.75 * 0.3528 * S)), S)
                 else:
-                    d.rectangle([x0, y0, x1, y1], fill=self.palette['container_fill'], outline=self.palette['container_line'], width=max(1, int(0.75 * 0.3528 * S)))
+                    d.rectangle([x0, y0, x1, y1], fill=it['fill'], outline=it['line'], width=max(1, round(it.get('lw', 0.75) * 0.3528 * S)))
+                if it['title'] and not it['band']:
+                    _, _, _, tc, bold, size, _ = self.styles[it['title_style']]
+                    sz = it['title_size'] or size
+                    fnt = _font(bold, int(round(sz * 0.3528 * S)))
+                    lines = it['title'].split('\n')
+                    lh = sz * 0.3528 * 1.25 * S
+                    tot = lh * len(lines)
+                    va, ha = TITLE_POS[it['title_pos']]
+                    ty = {'t': y0 + 1.0 * S, 'm': (y0 + y1) / 2 - tot / 2, 'b': y1 - 1.0 * S - tot}[va]
+                    if it['title_w']:
+                        xa, anc = x0 + it['title_w'] * S / 2, 'mm'
+                    else:
+                        xa, anc = {'l': (x0 + 1.5 * S, 'lm'), 'c': ((x0 + x1) / 2, 'mm'), 'r': (x1 - 1.5 * S, 'rm')}[ha]
+                    for i, ln in enumerate(lines):
+                        d.text((xa, ty + lh * (i + 0.5)), ln, font=fnt, fill=tc, anchor=anc)
             elif it['kind'] == 'box':
                 fill, line, dash, tc, bold, size, lw = self.styles[it['style']]
                 x0, y0, x1, y1 = it['x'] * S, it['y'] * S, (it['x'] + it['w']) * S, (it['y'] + it['h']) * S
@@ -259,6 +284,8 @@ class Fig:
                         ty = y0 + 1.2 * S
                     elif it.get('shape') == 'cylinder':      # 文字放在顶盖以下的柱身
                         ty = (y0 + 2 * cyl_cap(it['w'], it['h']) * S + y1) / 2 - tot / 2
+                    elif it['valign'] == 'b':
+                        ty = y1 - 1.2 * S - tot
                     else:
                         ty = (y0 + y1) / 2 - tot / 2
                     for i, ln in enumerate(lines):
@@ -278,11 +305,16 @@ class Fig:
                     d.line(pts, fill=it['color'], width=wpx, joint='curve')
                 ah = 2.2 * S
                 if it.get('label'):
-                    fnt = _font(False, int(round(8.0 * 0.3528 * S)))
+                    ls = it.get('label_size', 8.0)
+                    fnt = _font(False, int(round(ls * 0.3528 * S)))
                     lx, ly = P(it['lpos'])
-                    tw = (textwidth(it['label'], 8.0) + 2.5) * S
-                    d.rectangle([lx - tw / 2, ly - 2.4 * S, lx + tw / 2, ly + 2.4 * S], fill='#FFFFFF')
-                    d.text((lx, ly), it['label'], font=fnt, fill=self.palette['label_text'], anchor='mm')
+                    llines = it['label'].split('\n')
+                    tw = (max(textwidth(t, ls) for t in llines) + 1.0) * S
+                    lh = ls * 0.3528 * 1.25 * S
+                    th = lh * len(llines)
+                    d.rectangle([lx - tw / 2, ly - th / 2, lx + tw / 2, ly + th / 2], fill='#FFFFFF')
+                    for i, t in enumerate(llines):
+                        d.text((lx, ly - th / 2 + lh * (i + 0.5)), t, font=fnt, fill=self.palette['label_text'], anchor='mm')
                 if it['arrow'] in ('end', 'both'):
                     arrowhead(d, pts[-2], pts[-1], ah, it['color'])
                 if it['arrow'] in ('start', 'both'):
@@ -296,6 +328,8 @@ class Fig:
         只按显式换行 '\n' 分行（XML 后端不自动折行）：逐行量宽，超出框内宽
         （框宽 − 2×1.5 mm 边距）或总行高超出框高即报。量宽优先用预览所用字体，
         字体不可用时退回 textwidth() 估算。返回问题列表，空表示通过。
+        也检查写在分组框自身的标题（band=False，含 title_w 栏宽）和连线文字
+        （文字宽超过所在横段长度即报：白底会盖住折点或形状边框）。
         """
         issues = []
         for it in self.items:
@@ -327,6 +361,34 @@ class Fig:
                 issues.append(f'[文字溢出] {name!r} {sz}pt 最宽行需 {need_w:.1f} mm，框内宽 {inner_w:.1f} mm')
             if need_h > th_ + 0.05:
                 issues.append(f'[文字溢出] {name!r} {sz}pt {len(lines)} 行需高 {need_h:.1f} mm，框可用高 {th_:.1f} mm')
+        for it in self.items:
+            if it['kind'] == 'container' and it['title'] and not it['band']:
+                _f, _l, _d, _tc, bold, size, _lw = self.styles[it['title_style']]
+                sz = it['title_size'] or size
+                try:
+                    fnt = _font(bold, int(round(sz * 0.3528 * 10)))
+                except Exception:
+                    fnt = None
+                lines = it['title'].split('\n')
+                need_w = max(_text_w(ln, sz, fnt) for ln in lines)
+                inner_w = (it['title_w'] or it['w']) - 3.0          # 左右各 1.5 mm 边距
+                need_h = sz * 0.3528 * 1.25 * len(lines) + 2.0       # 上下各 1.0 mm
+                name = it['id'] or lines[0][:12]
+                if need_w > inner_w + 0.05:
+                    issues.append(f'[文字溢出] 分组框标题 {name!r} {sz}pt 最宽行需 {need_w:.1f} mm，栏内宽 {inner_w:.1f} mm')
+                if need_h > it['h'] + 0.05:
+                    issues.append(f'[文字溢出] 分组框标题 {name!r} {len(lines)} 行需高 {need_h:.1f} mm，框高 {it["h"]:.1f} mm')
+            elif it['kind'] == 'line' and it.get('label'):
+                ls = it.get('label_size', 8.0)
+                lines = it['label'].split('\n')
+                need_w = max(_text_w(ln, ls, None) for ln in lines) + 1.4
+                pts = it['pts']
+                # 文字所在段：离 lpos 最近的段；横段可容纳长度=段长，竖段文字横跨线，不做长度检查
+                seg = min(zip(pts, pts[1:]), key=lambda ab: _seg_dist(ab[0], ab[1], it['lpos']))
+                if abs(seg[0][1] - seg[1][1]) < 1e-6:
+                    L = abs(seg[0][0] - seg[1][0])
+                    if need_w > L + 0.05:
+                        issues.append(f'[文字溢出] 连线文字 {it["label"][:12]!r} 需宽 {need_w:.1f} mm，所在横段仅 {L:.1f} mm')
         if verbose:
             print('  [文字溢出] ' + ('无' if not issues else f'{len(issues)} 处'))
             for x in issues:
@@ -441,7 +503,7 @@ class Fig:
             return f'<Section N="Connection">{rows}</Section>'
 
         def rect_shape(k, x, y, w, h, fill, line, dash, lw, text='', tc=TXT, size=9, bold=0, align='c', r=0, valign='m',
-                       shape='rect'):
+                       shape='rect', lmargin=1.0, tmargin=1.0, txt_w=None):
             i = nid()
             shape_of[k] = i
             wi, hi = I(w), I(h)
@@ -454,9 +516,9 @@ class Fig:
                      f'<Cell N="LinePattern" V="{0 if not line else (2 if dash else 1)}"/>',
                      f'<Cell N="LineWeight" V="{(lw or 0.75)/72:.6f}" U="PT"/>',
                      f'<Cell N="Rounding" V="{I(r):.6f}" U="MM"/>', '<Cell N="ShdwPattern" V="0"/>',
-                     '<Cell N="LeftMargin" V="0.0394" U="MM"/>', '<Cell N="RightMargin" V="0.0394" U="MM"/>',
-                     '<Cell N="TopMargin" V="0.0394" U="MM"/>', '<Cell N="BottomMargin" V="0.0394" U="MM"/>',
-                     f'<Cell N="VerticalAlign" V="{0 if valign=="t" else 1}"/>']
+                     f'<Cell N="LeftMargin" V="{I(lmargin):.6f}" U="MM"/>', f'<Cell N="RightMargin" V="{I(lmargin):.6f}" U="MM"/>',
+                     f'<Cell N="TopMargin" V="{I(tmargin):.6f}" U="MM"/>', f'<Cell N="BottomMargin" V="{I(tmargin):.6f}" U="MM"/>',
+                     f'<Cell N="VerticalAlign" V="{ {"t": 0, "m": 1, "b": 2}[valign] }"/>']
             if shape == 'cylinder':            # 文字块放在顶盖以下的柱身
                 kk = cyl_cap(w, h) / h
                 cells += [f'<Cell N="TxtWidth" V="{wi:.6f}" F="Width*1"/>',
@@ -465,6 +527,11 @@ class Fig:
                           f'<Cell N="TxtPinY" V="{hi*(0.5-kk):.6f}" F="Height*{0.5-kk:g}"/>',
                           '<Cell N="TxtLocPinX" V="0" F="TxtWidth*0.5"/>',
                           '<Cell N="TxtLocPinY" V="0" F="TxtHeight*0.5"/>', '<Cell N="TxtAngle" V="0"/>']
+            elif txt_w:
+                tw_ = I(txt_w)
+                cells += [f'<Cell N="TxtPinX" V="{tw_/2:.6f}" F="TxtWidth*0.5"/>', f'<Cell N="TxtPinY" V="{hi/2:.6f}" F="Height*0.5"/>',
+                          f'<Cell N="TxtWidth" V="{tw_:.6f}" U="MM"/>', f'<Cell N="TxtHeight" V="{hi:.6f}" F="Height*1"/>',
+                          f'<Cell N="TxtLocPinX" V="{tw_/2:.6f}" F="TxtWidth*0.5"/>', f'<Cell N="TxtLocPinY" V="{hi/2:.6f}" F="TxtHeight*0.5"/>']
             body = ''.join(cells)
             body += char(tc, size, bold)
             ha = {'l': 0, 'c': 1, 'r': 2}[align]   # 先求值：单引号 f-string 内嵌单引号需 3.12+（PEP 701）
@@ -483,8 +550,15 @@ class Fig:
         # shapes first, so connector formulas can reference their sheet ids
         for k, it in enumerate(self.items):
             if it['kind'] == 'container':
-                rect_shape(k, it['x'], it['y'], it['w'], it['h'], None if it['dashed'] else self.palette['container_fill'], self.palette['container_line'],
-                           it['dashed'], 0.75)
+                if it['title'] and not it['band']:
+                    _, _, _, tc, bold, size, _ = self.styles[it['title_style']]
+                    va, ha = TITLE_POS[it['title_pos']]
+                    rect_shape(k, it['x'], it['y'], it['w'], it['h'], None if it['dashed'] else it['fill'], it['line'],
+                               it['dashed'], it.get('lw', 0.75), it['title'], tc, it['title_size'] or size, bold,
+                               'c' if it['title_w'] else ha, 0, va, lmargin=1.5, tmargin=1.0, txt_w=it['title_w'])
+                else:
+                    rect_shape(k, it['x'], it['y'], it['w'], it['h'], None if it['dashed'] else it['fill'], it['line'],
+                               it['dashed'], it.get('lw', 0.75))
             elif it['kind'] == 'box':
                 fill, line, dash, tc, bold, size, lw = self.styles[it['style']]
                 bd = it['bold'] if it['bold'] is not None else bold
@@ -530,20 +604,36 @@ class Fig:
                     f'<Cell N="ConFixedCode" V="0"/><Cell N="ShapePlowCode" V="0"/><Cell N="GlueType" V="0"/>'
                     f'<Cell N="NoAlignBox" V="1"/><Cell N="DynFeedback" V="0"/>')
             if it.get('label'):
+                # 与 Visio“动态连接线”主控形状一致：文字位置由控制点 Controls.TextPosition 决定，
+                # 选中连线即出现可拖动文字的黄色控制点；文字中心落在连线上，水平书写。
                 lab = it['label']
+                ls = it.get('label_size', 8.0)
                 lx, ly = it['lpos']
-                tw, th = I(textwidth(lab, 8.0) + 2.5), I(4.8)
-                tx, ty = I(lx) - bx, I(H - ly) - by
-                txs = f' F="{_span_formula("Width", tx, W_)}"'
-                tys = f' F="{_span_formula("Height", ty, H_)}"'
-                body += (f'<Cell N="TxtPinX" V="{tx:.6f}"{txs}/><Cell N="TxtPinY" V="{ty:.6f}"{tys}/>'
-                         f'<Cell N="TxtWidth" V="{tw:.6f}"/><Cell N="TxtHeight" V="{th:.6f}"/>'
+                llines = lab.split('\n')
+                # Visio 打开文件时直接用 V 值，不会先按 TEXTWIDTH 公式重算：V 必须已含左右边距和余量，
+                # 否则会逐字换行。宽度 = 文字宽 + 2×边距(0.7 mm) + 2 mm 余量，且不小于公式里的 5×字号。
+                tw = I(max(max(textwidth(t, ls) for t in llines) + 1.4 + 2.0, 5 * ls * 0.3528))
+                th = I(ls * 0.3528 * 1.25 * len(llines) + 0.6)
+                tx, ty = I(lx) - bx, I(H - ly) - by   # 局部坐标：Height=EndY-BeginY、LocPin=尺寸一半，故原点即 Begin 点
+                body += (f'<Cell N="TxtPinX" V="{tx:.6f}" F="SETATREF(Controls.TextPosition)"/>'
+                         f'<Cell N="TxtPinY" V="{ty:.6f}" F="SETATREF(Controls.TextPosition.Y)"/>'
+                         f'<Cell N="TxtWidth" V="{tw:.6f}" F="MAX(TEXTWIDTH(TheText),5*Char.Size)"/>'
+                         f'<Cell N="TxtHeight" V="{th:.6f}" F="TEXTHEIGHT(TheText,TxtWidth)"/>'
                          f'<Cell N="TxtLocPinX" V="{tw/2:.6f}" F="TxtWidth*0.5"/><Cell N="TxtLocPinY" V="{th/2:.6f}" F="TxtHeight*0.5"/>'
                          f'<Cell N="TxtAngle" V="0"/><Cell N="TextBkgnd" V="#FFFFFF" F="RGB(255,255,255)"/>'
                          '<Cell N="TextBkgndTrans" V="0"/><Cell N="VerticalAlign" V="1"/>'
-                         '<Cell N="LeftMargin" V="0"/><Cell N="RightMargin" V="0"/><Cell N="TopMargin" V="0"/><Cell N="BottomMargin" V="0"/>')
-                body += char(self.palette['label_text'], 8.0, 0)
+                         '<Cell N="LeftMargin" V="0.0278" U="PT"/><Cell N="RightMargin" V="0.0278" U="PT"/>'
+                         '<Cell N="TopMargin" V="0.0278" U="PT"/><Cell N="BottomMargin" V="0.0278" U="PT"/>')
+                body += char(self.palette['label_text'], ls, 0)
                 body += '<Section N="Paragraph"><Row IX="0"><Cell N="HorzAlign" V="1"/></Row></Section>'
+                body += ('<Section N="Control"><Row N="TextPosition">'
+                         # 控制点自身随连线伸缩（与线身几何同一套 _span_formula）：端点/目标形状移动后文字跟线；
+                         # 用户拖动控制点时 Visio 覆盖该公式，文字停在拖到的位置（动态连接线的行为）。
+                         f'<Cell N="X" V="{tx:.6f}" F="{_span_formula("Width", tx, W_)}"/>'
+                         f'<Cell N="Y" V="{ty:.6f}" F="{_span_formula("Height", ty, H_)}"/>'
+                         f'<Cell N="XDyn" V="{tx:.6f}" F="Controls.TextPosition"/><Cell N="YDyn" V="{ty:.6f}" F="Controls.TextPosition.Y"/>'
+                         '<Cell N="XCon" V="0" F="IF(OR(STRSAME(SHAPETEXT(TheText),&quot;&quot;),HideText),5,0)"/>'
+                         '<Cell N="YCon" V="0"/><Cell N="CanGlue" V="0"/><Cell N="Prompt" V="Reposition Text"/></Row></Section>')
             body += (f'<Section N="Geometry" IX="0"><Cell N="NoFill" V="1"/><Cell N="NoLine" V="0"/><Cell N="NoShow" V="0"/>'
                      + ''.join(rows) + '</Section>')
             if it.get('label'):
@@ -557,6 +647,21 @@ class Fig:
             xml += '<Connects>' + ''.join(connects) + '</Connects>'
         xml += '</PageContents>'
         return xml
+
+
+def _text_w(ln, sz, fnt):
+    """一行文字宽（mm）：CJK 按全角 1 em，其余用字体实测，字体不可用时用 textwidth() 估算。"""
+    cjk = sum(1 for ch in ln if ord(ch) > 0x2E80)
+    rest = ''.join(ch for ch in ln if ord(ch) <= 0x2E80)
+    w_rest = fnt.getlength(rest) / 10.0 if (fnt and rest) else (textwidth(rest, sz) if rest else 0.0)
+    return cjk * sz * 0.3528 + w_rest
+
+
+def _seg_dist(a, b, p):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    L2 = dx * dx + dy * dy
+    u = 0 if L2 == 0 else max(0, min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2))
+    return math.dist((a[0] + dx * u, a[1] + dy * u), p)
 
 
 def _span_formula(dim, off, span, j=None, n=None):
@@ -646,6 +751,33 @@ def shape_geom(shape, w, h, k, nofill, noline):
            f'<Cell N="NoShow" V="0"/><Cell N="NoSnap" V="0"/>' + pt('MoveTo', 1, 0, 1 - k)
            + arc(2, 1, 1 - k, 1 - 2 * k) + '</Section>')
     return body + cap
+
+
+TITLE_POS = {'tl': ('t', 'l'), 'ml': ('m', 'l'), 'bl': ('b', 'l'), 'tc': ('t', 'c'), 'tr': ('t', 'r')}
+
+
+def _on_path(pts, near=None):
+    """连线上的点：near 为 None 取路径长度中点，否则取离 near 最近的点。"""
+    segs = list(zip(pts, pts[1:]))
+    if near is None:
+        L = sum(math.dist(a, b) for a, b in segs)
+        t = L / 2
+        for a, b in segs:
+            d = math.dist(a, b)
+            if t <= d and d > 0:
+                return (a[0] + (b[0] - a[0]) * t / d, a[1] + (b[1] - a[1]) * t / d)
+            t -= d
+        return pts[-1]
+    best, bd = None, 1e18
+    for a, b in segs:
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        L2 = dx * dx + dy * dy
+        u = 0 if L2 == 0 else max(0, min(1, ((near[0] - a[0]) * dx + (near[1] - a[1]) * dy) / L2))
+        q = (a[0] + dx * u, a[1] + dy * u)
+        dd = math.dist(q, near)
+        if dd < bd:
+            best, bd = q, dd
+    return best
 
 
 def textwidth(s, pt):

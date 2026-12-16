@@ -47,7 +47,7 @@
 | 圆角滥用 | `Rounding` ≠ 0 且不是流程终结符 | 改为 0 |
 | 图例、图上说明文字 | 图内有“注：”、图例短线 | 删除，说明放正文；关系用节点表达 |
 | 字体公式错误 | 页面 XML 中出现 `#VALUE!` / `#REF!` / `#NAME?` | 所有 Character 行写明 Font 与 AsianFont |
-| 连线文字压线、压边框 | 目检 | 文字放最长线段中点，白底（7.3） |
+| 连线文字压线、压边框 | `Fig.check()` + 目检 | 文字中心在线上（默认路径长度中点，或线上离 `lpos` 最近的点），白底；不要落在短折段上（7.3） |
 | 文字溢出、挤 | 目检；估算文字宽度 > 框宽 | 加宽框或按意义换行 |
 | 孤立形状 | 无任何连线且非容器/说明 | 改为辅助样式或补关系 |
 | 缺字符号 | ▾、☐ 等显示为方框 | 换成文字或缩进 |
@@ -158,7 +158,7 @@
    ```
    `FromPart`：起点 9、终点 12；`ToPart` = 100 + 连接点行号 IX。
 4. **连线自身的尺寸用公式跟随端点**（不旋转，Angle=0）：`PinX=(BeginX+EndX)/2`、`PinY=(BeginY+EndY)/2`、`Width=EndX-BeginX`、`Height=EndY-BeginY`、`LocPinX=Width*0.5`、`LocPinY=Height*0.5`。局部坐标原点即起点，终点在 (Width, Height)，宽高可为负或 0。
-5. **折线几何每个点都写公式**：X 写 `Width*(x/W)`、Y 写 `Height*(y/H)`。W 或 H 为 0 的方向（纯竖线的 X、纯横线的 Y）不能只写数值，否则横向拖动目标后端点跟过去、线身却不动：首点写 `Width*0`、末点写 `Width*1`，中间点按序号就近跟随首端或末端并保留原偏移（如 `Width*0+5 mm`）；`TxtPinX/Y` 同理，零跨度时跟随中点。这样 L 形、Z 形折线在端点移动后仍保持直角，直线变斜线时线身与端点不脱节。
+5. **折线几何每个点都写公式**：X 写 `Width*(x/W)`、Y 写 `Height*(y/H)`。W 或 H 为 0 的方向（纯竖线的 X、纯横线的 Y）不能只写数值，否则横向拖动目标后端点跟过去、线身却不动：首点写 `Width*0`、末点写 `Width*1`，中间点按序号就近跟随首端或末端并保留原偏移（如 `Width*0+5 mm`）；连线文字控制点 `Controls.TextPosition` 的 X/Y 同理，零跨度时跟随中点；`TxtPinX/Y` 引用该控制点（7.3）。这样 L 形、Z 形折线在端点移动后仍保持直角，直线变斜线时线身与端点不脱节。
 6. **设为可路由连线**：`ObjType=2`、`ShapeRouteStyle=1`（直角）、`ConLineRouteExt=1`、`ConFixedCode=0`。Visio 重新布线时可能调整折点位置，属正常现象。
 7. **端点必须精确落在形状边框上**（容差 ≤ 0.3 mm），否则找不到粘附目标。自动识别时取边框包含该点的最小形状，不粘到纯文字框。
 8. **不要从线中间引出分支**：线中点不是形状，无法粘附。分支线改为从源形状边上引出，前一段与主线重叠走同一路径，外观不变，两端都能粘附。
@@ -166,7 +166,8 @@
 
 ### 7.3 连线文字
 - 连线文字写在**连线自身的文本**里，不另建文本框；这样拖动连线或形状时文字随线移动，删除连线时一起删除。
-- 写法：在连线 Shape 中加 `TxtPinX/TxtPinY`（按 Width/Height 比例写公式，零跨度方向见上条，放最长线段中点）、`TxtWidth/TxtHeight`、`TxtLocPinX=TxtWidth*0.5`、`TxtLocPinY=TxtHeight*0.5`、`TxtAngle=0`、白色文字背景 `TextBkgnd`（`F="RGB(255,255,255)"`）、`TextBkgndTrans=0`，文本边距 0；再加 Character（8 pt）、Paragraph（居中）段，最后 `<Text>`。
+- 写法（与 Visio“动态连接线”主控形状一致）：加 `Control` 节的 `TextPosition` 行，X/Y 按 Width/Height 比例写公式（零跨度方向见上条），`XDyn=Controls.TextPosition`、`YDyn=Controls.TextPosition.Y`、`Prompt="Reposition Text"`；`TxtPinX=SETATREF(Controls.TextPosition)`、`TxtPinY=SETATREF(Controls.TextPosition.Y)`。这样选中连线出现可拖动文字的控制点；移动端点或被粘附的形状时文字随线移动，手动拖控制点会覆盖 X/Y 公式，文字停在拖到的位置。文字中心在线上：默认路径长度中点，或线上离 `lpos` 最近的点。另加 `TxtWidth/TxtHeight`（V 值须已含边距与余量——Visio 打开时直接用 V，见 pitfalls §20.3）、`TxtLocPinX=TxtWidth*0.5`、`TxtLocPinY=TxtHeight*0.5`、`TxtAngle=0`、白色文字背景 `TextBkgnd`（`F="RGB(255,255,255)"`）、`TextBkgndTrans=0`、小文本边距；再加 Character（8 pt）、Paragraph（居中）段，最后 `<Text>`。
+- 这是 XML 路线。COM 路线的坑（pitfalls §20.2：`AddNamedRow` 写局部坐标被当成页面坐标）不适用于直接写进页面 XML 的单元格，但改动这部分后须用 `visio_finish.py --verify-only` 在真机 Visio 中验证。
 - 判定分支用短条件（如“通过／失败”）；只在线条含义容易混淆时补短标签（如“发送数据／下发配置”），不要重复起止节点的文字。
 
 ## 8. 标题、编号与说明
@@ -257,7 +258,13 @@ f.container('sys', 4, 4, 162, 60, '本系统', tw=30)  # 容器 + 左上角标�
 f.box('a', 10, 18, 30, 12, '配置导入')              # 样式默认 node
 f.box('b', 50, 18, 40, 12, '处理核心', 'key')       # 样式：node/key/dark/ext/soft/ok/warn
 f.conn('a', 'r', 'b', 'l')                          # 从 a 右边中点到 b 左边中点，自动正交
-f.conn('b', 'r', 'c', 'l', label='通过')            # 判定分支：label 写进连线自身文本，自动放最长段中点
+f.conn('b', 'r', 'c', 'l', label='通过')            # label 写进连线自身文本，与 Visio 动态连接线一致：
+                                                    # 文字中心在连线上（默认路径长度中点），选中连线有可拖动文字的控制点
+f.conn('b', 'b', 'd', 't', label='下发', lpos=(60, 40))  # lpos 只用来选文字落在哪一段：取连线上离它最近的点
+f.container('L1', 0, 0, 170, 20, '用户交互层\n（终端侧）', band=False, title_pos='ml', title_w=24)
+                                                    # band=False：标题写在分组框矩形自身（不另建文字形状）
+                                                    # title_pos：tl 左上（默认）/ ml 左中 / bl 左下 / tc 中上 / tr 右上
+                                                    # title_w：文字块限定在左侧 title_w mm 一栏内居中（分层架构左侧层名）
 f.conn('c', 'l', 'a', 'b', via=[(20, 70)], dashed=True)  # via 手工给折点
 f.line([(x1, y1), (x2, y2)], src='a', dst='b')      # 完全手工折线；src/dst 可省，端点落在边框上会自动粘附
 f.render_png('fig.png', S=10)                       # S=像素/mm，10 ≈ 254 dpi

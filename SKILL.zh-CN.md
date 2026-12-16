@@ -147,7 +147,7 @@ def main():
 | `connect(形状A, cpA, 形状B, cpB, via=[...])` | **单条折线连接线**，两端胶到连接点、按 via 折点走；挪框时端点跟随 |
 | `connect(..., via=[...], smooth=10)` | **曲线连接线**：via 当样条控制点，每段采样 10 点（8~16 合适）。箭头方向取末端切线；`connect(a, cp, (x, y))` 可省掉终点形状写自由端 |
 | `rect/text(..., margin=0.4)` | 框内左右内边距（默认 0.8 mm）。框宽只够放满一行时收紧它，别再缩字号 |
-| `connect(..., label=, label_at=, label_gap=, label_side=)` | 连接线**自带文本**。★ 标签一律用**沿线相对定位**（`label_at` 默认取最长段中点、`label_gap` 垂距、`label_side` 偏哪侧），**不要**手写 `label_pos` 绝对坐标（不随线移动，改布局就漂，见 §23） |
+| （COM 路线 `visio_lib.VDraw`）`connect(..., label=, label_at=, label_gap=, label_side=)` | 连接线**自带文本**。★ 标签一律用**沿线相对定位**（`label_at` 默认取最长段中点、`label_gap` 垂距、`label_side` 偏哪侧），**不要**手写 `label_pos` 绝对坐标（不随线移动，改布局就漂，见 §23） |
 
 样式参数用**主题字段名**而不是写死颜色：`fill="muted_fill"`、`color="accent"`、`line="mgray"`。
 

@@ -47,7 +47,7 @@ How to use: read §1–3 first to settle the workflow; follow the visual rules i
 | Rounded-corner abuse | `Rounding` ≠ 0 on anything that is not a flow terminator | Change to 0 |
 | Legend / explanatory text on the figure | "Note:" or legend dashes inside the figure | Delete; put explanations in the body text; express relationships with nodes |
 | Font formula errors | `#VALUE!` / `#REF!` / `#NAME?` appearing in page XML | Write Font and AsianFont on every Character row |
-| Connector text pressed against a line or a border | Visual inspection | Put the text at the midpoint of the longest segment, on a white background (7.3) |
+| Connector text pressed against a line or a border | `Fig.check()` + visual inspection | Text centred on the line (path-length midpoint by default, or the point nearest `lpos`), on a white background; keep it off short jogs (7.3) |
 | Text overflowing / squeezed | Visual inspection; estimated text width > box width | Widen the box or break lines by meaning |
 | Isolated shape | No connectors at all, and not a container/explanation | Change to an auxiliary style or add a relationship |
 | Missing-glyph symbols | ▾, ☐ etc. rendering as boxes | Replace with text or indentation |
@@ -158,7 +158,7 @@ Goal: when the user drags any shape in Visio, the endpoints of connectors attach
    ```
    `FromPart`: 9 for the start point, 12 for the end point; `ToPart` = 100 + connection-point row IX.
 4. **The connector's own size follows its endpoints by formula** (no rotation, Angle=0): `PinX=(BeginX+EndX)/2`, `PinY=(BeginY+EndY)/2`, `Width=EndX-BeginX`, `Height=EndY-BeginY`, `LocPinX=Width*0.5`, `LocPinY=Height*0.5`. The local coordinate origin is the start point, the end point is at (Width, Height), and width/height may be negative or 0.
-5. **Write a formula for every point of a polyline's geometry**: X as `Width*(x/W)`, Y as `Height*(y/H)`. In a direction where W or H is 0 (X of a purely vertical line, Y of a purely horizontal line), a bare number is not enough — otherwise, when the target is dragged sideways, the endpoint follows but the line body stays put: write `Width*0` for the first point and `Width*1` for the last point, and have middle points follow the nearer end by index while keeping their original offset (e.g. `Width*0+5 mm`); `TxtPinX/Y` likewise, following the midpoint when the span is zero. This way L- and Z-shaped polylines stay right-angled after endpoints move, and a line turning diagonal doesn't detach from its endpoints.
+5. **Write a formula for every point of a polyline's geometry**: X as `Width*(x/W)`, Y as `Height*(y/H)`. In a direction where W or H is 0 (X of a purely vertical line, Y of a purely horizontal line), a bare number is not enough — otherwise, when the target is dragged sideways, the endpoint follows but the line body stays put: write `Width*0` for the first point and `Width*1` for the last point, and have middle points follow the nearer end by index while keeping their original offset (e.g. `Width*0+5 mm`); the connector-text control point `Controls.TextPosition` (its X/Y cells) likewise, following the midpoint when the span is zero; `TxtPinX/Y` reference that control point (7.3). This way L- and Z-shaped polylines stay right-angled after endpoints move, and a line turning diagonal doesn't detach from its endpoints.
 6. **Make it a routable connector**: `ObjType=2`, `ShapeRouteStyle=1` (right-angle), `ConLineRouteExt=1`, `ConFixedCode=0`. Visio may adjust bend-point positions when re-routing; that's normal.
 7. **Endpoints must land exactly on shape borders** (tolerance ≤ 0.3 mm), otherwise no glue target is found. When auto-detecting, take the smallest shape whose border contains the point; don't glue to a pure text box.
 8. **Don't branch off the middle of a line**: a line's midpoint is not a shape and cannot be glued to. Change the branch to start from the source shape's edge, with its first segment overlapping the main line along the same path; the appearance is unchanged and both ends can be glued.
@@ -166,7 +166,8 @@ Goal: when the user drags any shape in Visio, the endpoints of connectors attach
 
 ### 7.3 Connector Text
 - Connector text is written in the **connector's own text**, not a separate text box; that way the text moves with the line when the connector or a shape is dragged, and is deleted together with the connector.
-- How to write it: in the connector Shape add `TxtPinX/TxtPinY` (formulas proportional to Width/Height; for the zero-span direction see the previous item; place at the midpoint of the longest segment), `TxtWidth/TxtHeight`, `TxtLocPinX=TxtWidth*0.5`, `TxtLocPinY=TxtHeight*0.5`, `TxtAngle=0`, a white text background `TextBkgnd` (`F="RGB(255,255,255)"`), `TextBkgndTrans=0`, and zero text margins; then add Character (8 pt) and Paragraph (centered) sections, and finally `<Text>`.
+- How to write it (same as Visio's Dynamic connector master): add a `Control` section row `TextPosition` whose X/Y are formulas proportional to Width/Height (zero-span direction: see the previous item), `XDyn=Controls.TextPosition`, `YDyn=Controls.TextPosition.Y`, `Prompt="Reposition Text"`; set `TxtPinX=SETATREF(Controls.TextPosition)`, `TxtPinY=SETATREF(Controls.TextPosition.Y)`. Selecting the connector then shows a draggable text handle; moving an endpoint or a glued shape moves the text with the line, and dragging the handle overrides the X/Y formula (text stays where dropped). The text centre sits on the line: the path-length midpoint by default, or the point on the line nearest `lpos`. Also `TxtWidth/TxtHeight` (the stored V must already include margins and slack — Visio uses V on open, see §20.3 of pitfalls), `TxtLocPinX=TxtWidth*0.5`, `TxtLocPinY=TxtHeight*0.5`, `TxtAngle=0`, a white text background `TextBkgnd` (`F="RGB(255,255,255)"`), `TextBkgndTrans=0`, small text margins; then Character (8 pt) and Paragraph (centered) sections, and finally `<Text>`.
+- This is the XML route. The COM route's pitfall (pitfalls §20.2: `AddNamedRow` with local coordinates read as page coordinates) does not apply to cells written in the page XML, but verify in real Visio with `visio_finish.py --verify-only` after changing this part.
 - Use short conditions on decision branches (e.g. “Pass” / “Fail”). Add a short label when paths would otherwise be ambiguous (e.g. “Send data” / “Deploy configuration”); do not repeat the endpoint labels.
 
 ## 8. Titles, Numbering, and Explanations
@@ -257,7 +258,13 @@ f.container('sys', 4, 4, 162, 60, 'This system', tw=30)  # Container + top-left 
 f.box('a', 10, 18, 30, 12, 'Import configuration')  # Style defaults to node
 f.box('b', 50, 18, 40, 12, 'Processing core', 'key')  # Styles: node/key/dark/ext/soft/ok/warn
 f.conn('a', 'r', 'b', 'l')                          # From a's right midpoint to b's left midpoint, orthogonal automatically
-f.conn('b', 'r', 'c', 'l', label='Pass')            # Decision branch: label written into the connector's own text, placed at the longest segment's midpoint automatically
+f.conn('b', 'r', 'c', 'l', label='Pass')            # label is the connector's own text, like a Visio dynamic connector:
+                                                    # centred on the line (path-length midpoint by default); selecting the connector shows a draggable text handle
+f.conn('b', 'b', 'd', 't', label='Send', lpos=(60, 40))  # lpos only picks where on the line: the point on the connector nearest to it
+f.container('L1', 0, 0, 170, 20, 'User layer', band=False, title_pos='ml', title_w=24)
+                                                    # band=False: the title is the container rectangle's own text (no separate text shape)
+                                                    # title_pos: tl (default) / ml / bl / tc / tr
+                                                    # title_w: text block limited to a left column title_w mm wide, centred in it (layer names)
 f.conn('c', 'l', 'a', 'b', via=[(20, 70)], dashed=True)  # via gives bend points manually
 f.line([(x1, y1), (x2, y2)], src='a', dst='b')      # Fully manual polyline; src/dst optional, endpoints landing on borders glue automatically
 f.render_png('fig.png', S=10)                       # S=pixels/mm, 10 ≈ 254 dpi

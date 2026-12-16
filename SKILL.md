@@ -147,7 +147,7 @@ Available primitives:
 | `connect(shapeA, cpA, shapeB, cpB, via=[...])` | **A single polyline connector**, both ends glued to connection points and routed through the via points; endpoints follow when a box moves |
 | `connect(..., via=[...], smooth=10)` | **Curved connector**: via points act as spline control points, 10 samples per segment (8–16 is right). Arrow direction follows the tangent at the end; `connect(a, cp, (x, y))` lets you omit the end shape and write a free end |
 | `rect/text(..., margin=0.4)` | Left/right inner padding inside a box (default 0.8 mm). When a box is only just wide enough for one line of text, tighten this instead of shrinking the font |
-| `connect(..., label=, label_at=, label_gap=, label_side=)` | Connector **carries its own text**. ★ Labels always use **positioning relative to the line** (`label_at` defaults to the midpoint of the longest segment, `label_gap` is the perpendicular distance, `label_side` is which side) — **don't** hand-write absolute `label_pos` coordinates (they don't move with the line, so they drift when the layout changes, see §23) |
+| (COM route, `visio_lib.VDraw`) `connect(..., label=, label_at=, label_gap=, label_side=)` | Connector **carries its own text**. ★ Labels always use **positioning relative to the line** (`label_at` defaults to the midpoint of the longest segment, `label_gap` is the perpendicular distance, `label_side` is which side) — **don't** hand-write absolute `label_pos` coordinates (they don't move with the line, so they drift when the layout changes, see §23) |
 
 Style parameters use **theme field names** rather than hardcoded colors: `fill="muted_fill"`, `color="accent"`, `line="mgray"`.
 
