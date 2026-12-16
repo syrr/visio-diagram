@@ -10,6 +10,8 @@
   2. 缓存值核对：读 Visio 算出的端点坐标，与 XML 里写的 V 值比对（偏差 > 0.05 mm 记为问题）；
   3. 粘附核对：每条 1-D 连线的 Connects 数量与 XML 里的 <Connect> 一致；
   4. 拖动测试：逐个移动有连线的形状 --move-mm，检查粘附的端点同步移动，再移回；
+     连线文字（Controls.TextPosition）：打开后文字中心与 XML 一致且在线上；拖动形状后仍在线上；
+     改控制点 X 后 TxtPinX 跟随（SETATREF 生效），再改回；
   5. 强制重算：把各连线 Begin/End 公式原样重写一遍，触发依赖重算；
   6. 导出 EMF（导出前临时加一个页面大小的透明框，保证 EMF 图幅 = 页面，导出后删掉）；
   7. 用 Visio 另存 vsdx（--keep-xml-vsdx 时保留套件生成的原文件）；
@@ -25,6 +27,8 @@
 依赖：Windows、桌面版 Visio、pip install pywin32。docx 回写部分只用标准库。
 """
 import argparse, math, json, os, re, shutil, sys, tempfile, zipfile
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from xmlattr import attr, attrs, rels_map  # noqa: E402
 
 TOL_MM = 0.05
 VS_NS = '{http://schemas.microsoft.com/office/visio/2012/main}'
@@ -41,15 +45,15 @@ def list_embeds(docx):
     with zipfile.ZipFile(docx) as z:
         rels = z.read('word/_rels/document.xml.rels').decode('utf8')
         doc = z.read('word/document.xml').decode('utf8')
-    rid = {re.search(r'Id="([^"]+)"', r).group(1): re.search(r'Target="([^"]+)"', r).group(1)
-           for r in re.findall(r'<Relationship [^>]*?/>', rels)}
+    rid = rels_map(rels)
     out = []
     for m in re.finditer(r'<w:object [^>]*>.*?</w:object>', doc, flags=re.S):
         obj = m.group(0)
-        emb = [rid[x] for x in re.findall(r'r:id="(rId\d+)"', obj) if rid.get(x, '').lower().endswith('.vsdx')]
-        img = re.search(r'<v:imagedata r:id="(rId\d+)"', obj)
-        if emb and img:
-            out.append(('word/' + emb[0], 'word/' + rid[img.group(1)]))
+        emb = [rid[x] for x in attrs(obj, 'r:id') if rid.get(x, '').lower().endswith('.vsdx')]
+        mi = re.search(r'<v:imagedata\b[^>]*>', obj)
+        img = attr(mi.group(0), 'r:id') if mi else None
+        if emb and img in rid:
+            out.append(('word/' + emb[0], 'word/' + rid[img]))
     return out
 
 
@@ -88,8 +92,12 @@ def xml_expect(vsdx):
     for sh in root.iter(VS_NS + 'Shape'):
         cells = {c.get('N'): c.get('V') for c in sh.findall(VS_NS + 'Cell')}
         if 'BeginX' in cells and 'EndX' in cells:
-            exp[int(sh.get('ID'))] = {k: float(cells[k]) * 25.4 for k in ('BeginX', 'BeginY', 'EndX', 'EndY')}
-            exp[int(sh.get('ID'))]['glued'] = set()
+            e = exp[int(sh.get('ID'))] = {k: float(cells[k]) * 25.4 for k in ('BeginX', 'BeginY', 'EndX', 'EndY')}
+            e['glued'] = set()
+            if sh.find(VS_NS + 'Text') is not None and 'TxtPinX' in cells:
+                f = lambda k: float(cells[k]) * 25.4
+                e['label'] = (f('PinX') - f('LocPinX') + f('TxtPinX'), f('PinY') - f('LocPinY') + f('TxtPinY'))
+                e['handle'] = any(r.get('N') == 'TextPosition' for r in sh.iter(VS_NS + 'Row'))
     for c in root.iter(VS_NS + 'Connect'):
         fid = int(c.get('FromSheet'))
         if fid in exp:
@@ -131,8 +139,66 @@ def geom_issues(s, sid, tag):
     return out
 
 
+def _polyline(s):
+    """连线 Geometry1 各点的页面坐标（mm）。"""
+    n = s.RowCount(10) - 1
+    lx, ly = mm(s.CellsU('LocPinX')), mm(s.CellsU('LocPinY'))
+    px, py = mm(s.CellsU('PinX')), mm(s.CellsU('PinY'))
+    return [(px - lx + mm(s.CellsU(f'Geometry1.X{i}')), py - ly + mm(s.CellsU(f'Geometry1.Y{i}'))) for i in range(1, n + 1)]
+
+
+def _label_center(s):
+    lx, ly = mm(s.CellsU('LocPinX')), mm(s.CellsU('LocPinY'))
+    px, py = mm(s.CellsU('PinX')), mm(s.CellsU('PinY'))
+    return px - lx + mm(s.CellsU('TxtPinX')), py - ly + mm(s.CellsU('TxtPinY'))
+
+
+def _dist_to_poly(p, pts):
+    best = 1e18
+    for a, b in zip(pts, pts[1:]):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        L2 = dx * dx + dy * dy
+        u = 0 if L2 == 0 else max(0, min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2))
+        best = min(best, math.hypot(a[0] + dx * u - p[0], a[1] + dy * u - p[1]))
+    return best
+
+
+def label_issues(s, sid, tag, expect=None):
+    """连线文字中心应在连线上；expect 给定时还应与 XML 写的位置一致（检查打开时有没有跳位）。"""
+    out = []
+    try:
+        c = _label_center(s)
+        if expect is not None and math.hypot(c[0] - expect[0], c[1] - expect[1]) > TOL_MM:
+            out.append(f'{tag}连线 {sid} 文字跳位：Visio ({c[0]:.2f}, {c[1]:.2f}) mm，XML ({expect[0]:.2f}, {expect[1]:.2f}) mm')
+        d = _dist_to_poly(c, _polyline(s))
+        if d > TOL_MM:
+            out.append(f'{tag}连线 {sid} 文字离开连线 {d:.2f} mm')
+    except Exception as e:
+        out.append(f'{tag}连线 {sid} 文字位置读取失败：{e}')
+    return out
+
+
+def handle_issues(s, sid, step_mm=2.0):
+    """改控制点 Controls.TextPosition 的 X，TxtPinX 应同步变化（SETATREF 生效），之后恢复原公式。"""
+    out = []
+    try:
+        if not s.CellExistsU('Controls.TextPosition', 0):
+            return [f'连线 {sid} 没有 Controls.TextPosition 控制点']
+        cx = s.CellsU('Controls.TextPosition')
+        f0, t0 = cx.FormulaU, mm(s.CellsU('TxtPinX'))
+        cx.ResultIU = cx.ResultIU + step_mm / 25.4
+        d = mm(s.CellsU('TxtPinX')) - t0
+        if abs(d - step_mm) > TOL_MM:
+            out.append(f'连线 {sid} 拖控制点 {step_mm} mm，文字只动了 {d:.2f} mm（SETATREF 未生效）')
+        cx.FormulaForceU = f0
+    except Exception as e:
+        out.append(f'连线 {sid} 控制点测试失败：{e}')
+    return out
+
+
 def check_drawing(app, path, exp, move_mm, verify_only, out_vsdx, out_emf):
-    rep = {'issues': [], 'connectors': len(exp), 'glued_ends': sum(len(e['glued']) for e in exp.values())}
+    rep = {'issues': [], 'connectors': len(exp), 'glued_ends': sum(len(e['glued']) for e in exp.values()),
+           'labels': sum(1 for e in exp.values() if 'label' in e)}
     doc = app.Documents.OpenEx(path, 0x8 + 0x80)       # visOpenDontList | visOpenMacrosDisabled
     try:
         pg = doc.Pages.Item(1)
@@ -148,6 +214,10 @@ def check_drawing(app, path, exp, move_mm, verify_only, out_vsdx, out_emf):
                 if d > TOL_MM:
                     rep['issues'].append(f'连线 {sid} {k} 缓存值偏差 {d:.2f} mm')
             rep['issues'] += geom_issues(s, sid, '')
+            if 'label' in e:
+                rep['issues'] += label_issues(s, sid, '', e['label'])
+                if e.get('handle'):
+                    rep['issues'] += handle_issues(s, sid)
             n = s.Connects.Count
             if n != len(e['glued']):
                 rep['issues'].append(f'连线 {sid} 粘附端点 Visio={n} XML={len(e["glued"])}')
@@ -172,6 +242,8 @@ def check_drawing(app, path, exp, move_mm, verify_only, out_vsdx, out_emf):
                     rep['issues'].append(f'拖动形状 {tid}：连线 {sid} 的 {end} 端未跟随（Δx={x1-x0:.2f} mm）')
             for sid in {sid for sid, _ in ends}:
                 rep['issues'] += geom_issues(shapes[sid], sid, f'拖动形状 {tid} 后：')
+                if 'label' in exp[sid]:
+                    rep['issues'] += label_issues(shapes[sid], sid, f'拖动形状 {tid} 后：')
             t.CellsU('PinX').FormulaU = pin
         if verify_only:
             return rep
