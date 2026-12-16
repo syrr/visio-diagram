@@ -198,7 +198,8 @@ def handle_issues(s, sid, step_mm=2.0):
 
 def check_drawing(app, path, exp, move_mm, verify_only, out_vsdx, out_emf):
     rep = {'issues': [], 'connectors': len(exp), 'glued_ends': sum(len(e['glued']) for e in exp.values()),
-           'labels': sum(1 for e in exp.values() if 'label' in e)}
+           'labels': sum(1 for e in exp.values() if 'label' in e),
+           'handles': sum(1 for e in exp.values() if e.get('handle'))}
     doc = app.Documents.OpenEx(path, 0x8 + 0x80)       # visOpenDontList | visOpenMacrosDisabled
     try:
         pg = doc.Pages.Item(1)

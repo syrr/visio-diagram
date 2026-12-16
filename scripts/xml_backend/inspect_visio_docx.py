@@ -28,8 +28,10 @@ def inspect_vsdx(blob):
     import io
     vz = zipfile.ZipFile(io.BytesIO(blob))
     pages = vz.read('visio/pages/pages.xml').decode('utf8')
-    pw = float(re.search(r'N=["\x27]PageWidth["\x27] V=["\x27]([^"\x27]+)["\x27]', pages).group(1)) * 25.4
-    ph = float(re.search(r'N=["\x27]PageHeight["\x27] V=["\x27]([^"\x27]+)["\x27]', pages).group(1)) * 25.4
+    def page_cell(name):
+        m = re.search(r'<Cell\b[^>]*\bN=["\']' + name + r'["\'][^>]*>', pages)
+        return float(attr(m.group(0), 'V')) * 25.4
+    pw, ph = page_cell('PageWidth'), page_cell('PageHeight')
     page_files = sorted(n for n in vz.namelist() if re.match(r'visio/pages/page\d+\.xml$', n))
     stats = dict(pages=len(page_files), shapes=0, lines=0, slanted=0, unglued=0, bare=0, value_err=0, sizes=set())
     for pf in page_files:
